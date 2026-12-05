@@ -211,7 +211,7 @@ let yaw=0,pitch=0,grounded=false;const keys={};
 const fmt=s=>s.toFixed(1).replace('.',',')+' s';
 const fleeSpeed=()=>Math.min(6,2.4+level*0.5);
 
-function resetPlayer(){rig.position.set(0,0,10);vel.set(0,0,0);hist.length=0;}
+function resetPlayer(){rig.position.set(0,0,10);vel.set(0,0,0);hist.length=0;for(const h of hands)h.touch=false;}
 function startRound(){level++;caught=0;placeBots();tStart=clock.elapsedTime;state='play';}
 function newGame(){level=0;resetPlayer();startRound();}
 function tagBot(b){
@@ -226,24 +226,33 @@ function tagBot(b){
 
 /* ---------- physics ---------- */
 function physics(dt){
-  let touching=false;const corr=new V();
+  let touching=false,nTouch=0;const corr=new V();
   rig.updateMatrixWorld(true);
   if(mode==='vr'){
     for(const h of hands){
       if(!h.src){h.touch=false;continue;}
       h.g.getWorldPosition(tmp);
-      const c=pushOut(tmp,HR),now=c.lengthSq()>1e-8;
-      if(now){touching=true;for(const a of 'xyz')if(Math.abs(c[a])>Math.abs(corr[a]))corr[a]=c[a];}
-      if(now&&!h.touch){tone(140,70,0.07,'triangle',0.12);haptic(h,0.3,25);}
-      h.touch=now;
+      if(h.touch){
+        // sticky hand: it stays at its anchor, so the body moves by however much the real hand moved
+        const lift=tmp.clone().sub(h.anchor).dot(h.n);
+        if(lift>0.03)h.touch=false;
+        else{corr.add(h.anchor.clone().sub(tmp));nTouch++;continue;}
+      }
+      const c=pushOut(tmp,HR);
+      if(c.lengthSq()>1e-8){
+        h.touch=true;h.n=c.clone().normalize();h.anchor=tmp.clone().add(c);
+        corr.add(c);nTouch++;
+        tone(140,70,0.07,'triangle',0.12);haptic(h,0.3,25);
+      }
     }
   }
-  if(corr.length()>0.25)corr.setLength(0.25);
+  if(nTouch){touching=true;corr.divideScalar(nTouch);}
+  if(corr.length()>0.3)corr.setLength(0.3);
   if(touching){
     // hands are planted: the body moves instead of the hands, and we remember that speed for the throw
     rig.position.add(corr);
     hist.push(corr.clone().divideScalar(dt));if(hist.length>6)hist.shift();
-    vel.set(0,0,0);for(const v of hist)vel.add(v);vel.divideScalar(hist.length).multiplyScalar(1.15);
+    vel.set(0,0,0);for(const v of hist)vel.add(v);vel.divideScalar(hist.length).multiplyScalar(1.3);
     if(vel.length()>MAXV)vel.setLength(MAXV);
   }else{
     hist.length=0;vel.y-=GRAV*dt;rig.position.addScaledVector(vel,dt);
@@ -260,7 +269,7 @@ function physics(dt){
     const f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0),s=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);
     vel.x=(-Math.sin(yaw)*f+Math.cos(yaw)*s)*6;vel.z=(-Math.cos(yaw)*f-Math.sin(yaw)*s)*6;
     if(keys.Space&&grounded)vel.y=6;
-  }else if(grounded&&!touching){const k=Math.pow(0.002,dt);vel.x*=k;vel.z*=k;}
+  }else if(grounded&&!touching){const k=Math.pow(0.05,dt);vel.x*=k;vel.z*=k;}
   const rr=Math.hypot(rig.position.x,rig.position.z);
   if(rr>ARENA){rig.position.x*=ARENA/rr;rig.position.z*=ARENA/rr;vel.x*=-0.3;vel.z*=-0.3;}
   if(rig.position.y<-10)resetPlayer();
