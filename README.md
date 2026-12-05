@@ -5,6 +5,7 @@ Du rör dig bara med armarna. Skogen är en lobby med portaler till spelen:
 - **Häcklabyrinten** – plocka alla glödbär, undvik taggisarna, ät körsbär för att jaga dem.
 
 Boosters (blåa klot med gula ringar) ger 8 sekunders fart.
+Fiender: ormar i Pippjakt och dykande fåglar i båda spelen (slå undan fåglarna med handen, skjut dem med slangbellan). Antal ställs in på kontrollstationen.
 Slangbellor (5–10 stenar): håll ihop händerna, dra ena handen bakåt och sikta, tryck avtryckaren eller A/B/X/Y.
 Inne i ett spel syns bara portalen tillbaka till lobbyn.
 Bakom startplatsen i lobbyn står en kontrollstation: kaststyrka, maxfart, vilohöjd, pippfart, taggisfart och ljud (sparas i headsetet).
