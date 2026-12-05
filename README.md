@@ -3,13 +3,14 @@
 Du rör dig bara med armarna. Skogen är en lobby med portaler till spelen:
 - **Pippjakt** – fånga fem pippar så fort du kan.
 - **Häcklabyrinten** – plocka alla glödbär, undvik taggisarna, ät körsbär för att jaga dem.
+- **Världsresan** – tio kända platser att klättra på: Eiffeltornet, pyramiderna i Giza, Frihetsgudinnan, Big Ben och London Eye, Lutande tornet i Pisa, Colosseum, Kinesiska muren, Operahuset och Harbour Bridge i Sydney, Kristusstatyn i Rio och Taj Mahal. Välj resmål på resetavlan; portalen bakom dig går hem till lobbyn.
 
 Boosters (blåa klot med gula ringar) ger 8 sekunders fart.
 Fiender: ormar i Pippjakt och dykande fåglar i båda spelen (slå undan fåglarna med handen, skjut dem med slangbellan). Antal ställs in på kontrollstationen.
 Slangbellor (5–10 stenar): håll ihop händerna, dra ena handen bakåt och sikta, tryck avtryckaren eller A/B/X/Y.
 Inne i ett spel syns bara portalen tillbaka till lobbyn.
 Bakom startplatsen i lobbyn står en kontrollstation: kaststyrka, maxfart, vilohöjd, pippfart, taggisfart och ljud (sparas i headsetet).
-Allt ligger i `index.html` (three.js laddas från CDN). Kostnad: 0 kr.
+Spelet ligger i `index.html` och resmålen i `resor.js` (three.js laddas från CDN). Kostnad: 0 kr.
 
 ## Spela på Quest 2 – alternativ A: GitHub Pages (enklast, ingen kabel)
 1. Skapa ett gratis konto på github.com och ett publikt repo, t.ex. `grenhopp`.

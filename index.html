@@ -55,7 +55,8 @@ button:disabled{opacity:.55;cursor:default}
   </ol>
   <p id="rules">Du börjar i skogen, som är lobbyn. Gå in i en portal för att spela:<br>
     <b>Pippjakt:</b> fånga alla fem pippar genom att nudda dem.<br>
-    <b>Häcklabyrinten:</b> plocka alla glödbär och akta dig för taggisarna. Ät ett körsbär, så kan du jaga dem en stund!</p>
+    <b>Häcklabyrinten:</b> plocka alla glödbär och akta dig för taggisarna. Ät ett körsbär, så kan du jaga dem en stund!<br>
+    <b>Världsresan:</b> res till tio kända platser och klättra på Eiffeltornet, pyramiderna, Big Ben och mycket mer. Välj nästa resmål på resetavlan.</p>
   <div class="btns">
     <button id="vr" disabled>Söker VR …</button>
     <button id="desk" class="ghost">Testa på datorn</button>
@@ -70,6 +71,7 @@ button:disabled{opacity:.55;cursor:default}
 <script type="module">
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+import {makeTravel} from './resor.js';
 {
 const $=id=>document.getElementById(id);
 const V=THREE.Vector3;
@@ -101,9 +103,9 @@ document.body.prepend(renderer.domElement);
 const scene=new THREE.Scene();
 const HORIZON=0xb8d9f2;
 scene.fog=new THREE.Fog(HORIZON,30,90);
-scene.add(new THREE.HemisphereLight(0xe6f7ff,0x4f7a2a,1.2));
+const hemi=new THREE.HemisphereLight(0xe6f7ff,0x4f7a2a,1.2);scene.add(hemi);
 const SUNDIR=new V(0.5,0.65,-0.55).normalize();
-const sun=new THREE.DirectionalLight(0xfff1d0,1.6);sun.position.copy(SUNDIR).multiplyScalar(30);scene.add(sun);
+const SUNFRONT=new V(-0.45,0.75,0.5).normalize(),sun=new THREE.DirectionalLight(0xfff1d0,1.6);sun.position.copy(SUNDIR).multiplyScalar(30);scene.add(sun);
 
 /* ---------- sky: gradient, sun and fbm clouds, drawn once into a cube map ---------- */
 {
@@ -147,7 +149,7 @@ camera.rotation.order='YXZ';camera.position.y=1.6;rig.add(camera);
 const mats={};
 const M=c=>mats[c]||(mats[c]=new THREE.MeshLambertMaterial({color:c,flatShading:true}));
 // active colliders: swapped between the forest and the maze
-let boxes=[],caps=[],obst=[],solid=true,parent=scene,lastSlip=false;
+let boxes=[],caps=[],obst=[],obbs=[],lathes=[],groundH=null,solid=true,parent=scene,lastSlip=false;
 // capsule collider (a segment with a radius) with a bounding box for a quick reject
 function cap(a,b,r){return{a:a.clone(),b:b.clone(),r,min:a.clone().min(b).subScalar(r+0.3),max:a.clone().max(b).addScalar(r+0.3)};}
 function box(x,y,z,w,h,d,c,col=true){
@@ -160,8 +162,9 @@ function box(x,y,z,w,h,d,c,col=true){
 const GROUND=200;
 const ground=new THREE.Mesh(new THREE.PlaneGeometry(GROUND,GROUND),M(0x74c04f));ground.rotation.x=-Math.PI/2;scene.add(ground);
 const hillGeo=new THREE.ConeGeometry(10,9,7);
+const hills=new THREE.Group();scene.add(hills);
 for(let i=0;i<18;i++){const a=i/18*6.28,r=48+Math.random()*12,h=new THREE.Mesh(hillGeo,M(i%2?0x4f9a3a:0x5fae45));
-  h.position.set(Math.cos(a)*r,3,Math.sin(a)*r);h.scale.set(1,0.6+Math.random()*0.8,1);scene.add(h);}
+  h.position.set(Math.cos(a)*r,3,Math.sin(a)*r);h.scale.set(1,0.6+Math.random()*0.8,1);hills.add(h);}
 
 const forestGroup=new THREE.Group();scene.add(forestGroup);parent=forestGroup;
 // centre climbing tower + sign pole
@@ -265,7 +268,7 @@ function rock(x,z,s,collide=true,detail=2){
 }
 
 // keep the start point and the two lobby portals free of trees and rocks
-const PORTALS=[{x:-3.5,z:6.5,key:'pipp'},{x:3.5,z:6.5,key:'maze'}];
+const PORTALS=[{x:-3.5,z:6.5,key:'pipp'},{x:3.5,z:6.5,key:'maze'},{x:0,z:4.3,key:'world'}];
 const RESERVED=[[0,10],...PORTALS.map(p=>[p.x,p.z])];
 const reserved=(x,z,r)=>RESERVED.some(p=>Math.hypot(p[0]-x,p[1]-z)<r);
 // forest inside the arena: spread out, keep the middle and the spawn point free
@@ -667,7 +670,7 @@ function boostSpot(){
   return [x,0.75,z];
 }
 function updBoosts(dt,t){
-  const n=game==='forest'?3:2,playing=playingNow();
+  const n=game==='forest'?3:game==='maze'?2:0,playing=playingNow();
   boosts.forEach((b,k)=>{
     if(k>=n||mode==='menu'){b.g.visible=false;return;}
     if(!b.active){if(playing&&t>b.respawnAt){b.base=boostSpot();b.active=true;b.g.visible=true;}return;}
@@ -679,7 +682,7 @@ function updBoosts(dt,t){
   });
   handMat.emissive.setHex(boosting()?0x2299ff:0x000000);
 }
-const playingNow=()=>mode!=='menu'&&(game==='forest'?state!=='menu':mState==='play'||mState==='ready');
+const playingNow=()=>mode!=='menu'&&(game==='world'||(game==='forest'?state!=='menu':mState==='play'||mState==='ready'));
 
 /* ---------- slingshot ---------- */
 // Hold the hands together to load, pull one hand back towards your face to aim (a dotted arc and a ring
@@ -761,7 +764,7 @@ function updStones(dt,t){
         if(b.dead||b.tag>0||b.g.position.distanceTo(p)>0.5)continue;
         done=true;if(state==='play')tagBot(b);else{poof(b.g.position,b.c);tone(900,1300,0.1,'sine',0.1);}break;
       }
-      else for(const ch of chasers){
+      else if(game==='maze')for(const ch of chasers){
         if(ch.mode!=='chase'||ch.g.position.distanceTo(p)>0.55)continue;
         done=true;
         if(ch.scared){ch.scared=false;ch.mode='eaten';score+=200;poof(ch.g.position,ch.c);tone(300,1200,0.3,'sawtooth',0.12);}
@@ -781,7 +784,7 @@ const slingPicks=[0,1].map(()=>{
   g.visible=false;scene.add(g);return {g,active:false,respawnAt:0,base:[0,0,0]};
 });
 function updSlingPicks(dt,t){
-  const n=game==='forest'?2:1,playing=playingNow();
+  const n=game==='forest'?2:game==='maze'?1:0,playing=playingNow();
   slingPicks.forEach((p,k)=>{
     if(k>=n||mode==='menu'){p.g.visible=false;return;}
     if(!p.active){if(playing&&t>p.respawnAt){p.base=boostSpot();p.active=true;p.g.visible=true;}return;}
@@ -940,11 +943,15 @@ function nearPlayer(x,y,z,rHead,rHand){
 }
 function setGame(g){
   if(g!==game)resetPickups();
-  game=g;const f=g==='forest';
-  forestGroup.visible=f;mazeGroup.visible=!f;
+  game=g;const f=g==='forest',mz=g==='maze',wd=g==='world';
+  forestGroup.visible=f;mazeGroup.visible=mz;worldGroup.visible=wd;ground.visible=hills.visible=!wd;
   if(!f)for(const b of bots)b.g.visible=b.sh.visible=false;
-  const w=f?forestCol:mazeCol;boxes=w.boxes;caps=w.caps;obst=w.obst;
-  if(f)sign.position.set(-0.6,7.2,0.4);else sign.position.set(cx(HOME[0]),4.6,cx(HOME[1]));
+  const w=f?forestCol:mz?mazeCol:place.col;boxes=w.boxes;caps=w.caps;obst=w.obst;obbs=w.obbs||[];lathes=w.lathes||[];groundH=wd?place.groundH:null;
+  // in the travel places the landmarks face the visitor: light them from the front, with a neutral bounce from the ground
+  hemi.groundColor.setHex(wd?0xb3a78f:0x4f7a2a);hemi.intensity=wd?1.45:1.2;sun.position.copy(wd?SUNFRONT:SUNDIR).multiplyScalar(30);
+  scene.fog.near=wd?place.fog[0]:30;scene.fog.far=wd?place.fog[1]:90;camera.far=wd?place.far:200;camera.updateProjectionMatrix();
+  if(f)sign.position.set(-0.6,7.2,0.4);else if(mz)sign.position.set(cx(HOME[0]),4.6,cx(HOME[1]));
+  else sign.position.set(place.spawn[0]-5,place.spawn[1]+4.2,place.spawn[2]-4.5);
 }
 
 /* ---------- portals: the forest is the lobby, each portal leads into a game ---------- */
@@ -974,7 +981,8 @@ function makePortal(label,c1,c2,parentGroup,x,z,rotY){
 }
 const lobbyPortals={
   pipp:makePortal('Pippjakt',0xffb703,0xfb5607,forestGroup,PORTALS[0].x,PORTALS[0].z,0),
-  maze:makePortal('Häcklabyrinten',0x3a86ff,0x8338ec,forestGroup,PORTALS[1].x,PORTALS[1].z,0)
+  maze:makePortal('Häcklabyrinten',0x3a86ff,0x8338ec,forestGroup,PORTALS[1].x,PORTALS[1].z,0),
+  world:makePortal('Världsresan',0x06d6a0,0x118ab2,forestGroup,PORTALS[2].x,PORTALS[2].z,0)
 };
 const exitPortal=makePortal('Till lobbyn',0x80ed99,0x22577a,mazeGroup,cx(START[0]),(START[1]+1-MN/2)*CELL-HEDGE_T/2-0.15,0);
 // A portal fires when the head passes through its disc anywhere inside the ring, at any speed
@@ -982,7 +990,7 @@ const exitPortal=makePortal('Till lobbyn',0x80ed99,0x22577a,mazeGroup,cx(START[0
 // It also fires when the head is right inside the disc, but only once the player has first been
 // more than 2.5 m away, so you don't fall straight back in where you appear.
 function portalHit(p){
-  const dx=head.x-p.x,dz=head.z-p.z,dy=head.y-1.1,c=Math.cos(p.rot),s=Math.sin(p.rot);
+  const dx=head.x-p.x,dz=head.z-p.z,dy=head.y-p.g.position.y,c=Math.cos(p.rot),s=Math.sin(p.rot);
   const lx=c*dx-s*dz,lz=s*dx+c*dz; // head position in the portal's own frame (disc is the plane lz=0)
   const inRing=Math.abs(lx)<1.25&&Math.abs(dy)<1.4;
   let hit=p.prevZ!==undefined&&inRing&&Math.sign(lz)!==Math.sign(p.prevZ)&&Math.abs(lz-p.prevZ)<1.5;
@@ -1060,14 +1068,84 @@ function panelClick(){
   const hit=panelRay.intersectObject(board)[0];if(!hit||hit.distance>4)return false;
   const b=hitButton(hit.uv.x*PCW,(1-hit.uv.y)*PCH);if(b)pressPanel(b);return true;
 }
-function resetPortals(){for(const p of [...Object.values(lobbyPortals),exitPortal,pippExit]){p.armed=false;p.prevZ=undefined;}}
+function resetPortals(){for(const p of [...Object.values(lobbyPortals),exitPortal,pippExit,worldExit]){p.armed=false;p.prevZ=undefined;}}
 function enterLobby(){setGame('forest');state='lobby';placeBots();resetPlayer();resetPortals();}
 
+/* ---------- Världsresan: famous places, a travel board to pick the next one, a portal home ---------- */
+const travelKit=makeTravel(THREE,mergeGeometries,ANISO);
+const worldGroup=new THREE.Group();worldGroup.visible=false;scene.add(worldGroup);
+const worldExit=makePortal('Till lobbyn',0x80ed99,0x22577a,worldGroup,0,0,0);
+let place=null,lastPlace='paris';const placeCache=new Map();
+try{const k=localStorage.getItem('grenhopp-place');if(travelKit.PLACES.some(p=>p.key===k))lastPlace=k;}catch(e){}
+// the travel board: ten buttons, pressed with the hand like the control station
+const tc=document.createElement('canvas');tc.width=PCW;tc.height=PCH;const tx=tc.getContext('2d');
+const ttex=new THREE.CanvasTexture(tc);ttex.colorSpace=THREE.SRGBColorSpace;ttex.anisotropy=ANISO;
+const tboard=new THREE.Group(),tinner=new THREE.Group();tboard.add(tinner);worldGroup.add(tboard);
+const tplane=new THREE.Mesh(new THREE.PlaneGeometry(PW,PH),new THREE.MeshBasicMaterial({map:ttex}));tinner.add(tplane);
+const tback=new THREE.Mesh(new THREE.BoxGeometry(PW+0.1,PH+0.1,0.06),M(0x6b4426));tback.position.z=-0.035;tinner.add(tback);
+tinner.position.y=0.78;tinner.rotation.x=-0.5;
+for(const s of [-1,1]){const post=new THREE.Mesh(new THREE.CylinderGeometry(0.06,0.08,0.8,8),M(0x6b4426));post.position.set(s*0.6,0.4,-0.15);tboard.add(post);}
+const TCOL=[[30,502],[522,994]],TROW0=112,TROWH=113,TBH=100;
+function travelHit(x,y){
+  for(let i=0;i<travelKit.PLACES.length;i++){const c=TCOL[i%2],top=TROW0+(i>>1)*TROWH;
+    if(x>=c[0]&&x<=c[1]&&y>=top&&y<=top+TBH)return i;}
+  return -1;
+}
+function drawTravel(hl){
+  tx.fillStyle='#16402a';tx.fillRect(0,0,PCW,PCH);
+  tx.fillStyle='#ffd43b';tx.font='800 60px "Baloo 2",sans-serif';tx.textAlign='left';tx.textBaseline='middle';tx.fillText('Världsresan',36,56);
+  tx.fillStyle='#b9d8b0';tx.font='600 28px "Baloo 2",sans-serif';tx.textAlign='right';tx.fillText('tryck på ett resmål',988,60);
+  travelKit.PLACES.forEach((p,i)=>{const c=TCOL[i%2],top=TROW0+(i>>1)*TROWH,here=place&&place.key===p.key;
+    tx.fillStyle=hl===i?'#ffffff':here?'#ffd43b':'#eef8e4';tx.beginPath();tx.roundRect(c[0],top,c[1]-c[0],TBH,16);tx.fill();
+    tx.fillStyle='#16402a';tx.textAlign='left';tx.font='800 42px "Baloo 2",sans-serif';tx.fillText(p.name,c[0]+22,top+38);
+    tx.font='600 28px "Baloo 2",sans-serif';tx.fillStyle='#3d6b4f';tx.fillText(p.sub,c[0]+22,top+76);});
+  ttex.needsUpdate=true;
+}
+document.fonts?.ready.then(()=>drawTravel(null));
+function travel(key){
+  if(!placeCache.has(key)){
+    // keep at most two places in memory
+    if(placeCache.size>=2)for(const [k,p] of placeCache){if(p===place)continue;worldGroup.remove(p.g);p.g.traverse(o=>{if(o.isMesh)o.geometry.dispose();});placeCache.delete(k);break;}
+    const p=travelKit.build(key);placeCache.set(key,p);worldGroup.add(p.g);
+  }
+  place=placeCache.get(key);lastPlace=key;try{localStorage.setItem('grenhopp-place',key)}catch(e){}
+  for(const p of placeCache.values())p.g.visible=p===place;
+  const [sx,sy,sz]=place.spawn;
+  // the way home is right behind you, the travel board to your front right
+  worldExit.g.position.set(sx,sy+1.1,sz+3.2);worldExit.x=sx;worldExit.z=sz+3.2;
+  tboard.position.set(sx+1.6,sy,sz-1);tboard.rotation.y=Math.atan2(-1.6,1);
+  setGame('world');state='world';drawTravel(null);resetPlayer();
+  tone(300,900,0.5,'sine',0.12);tone(600,1500,0.4,'triangle',0.08,0.15);
+}
+let travelHl=-1,travelHlUntil=0,travelPending=null;
+function pressTravel(i){travelHl=i;travelHlUntil=clock.elapsedTime+0.25;drawTravel(i);tone(660,990,0.08,'square',0.08);
+  if(place&&travelKit.PLACES[i].key!==place.key)travelPending=travelKit.PLACES[i].key;}
+function updTravel(t){
+  if(travelHlUntil&&t>travelHlUntil){travelHlUntil=0;drawTravel(null);
+    if(travelPending){const k=travelPending;travelPending=null;travel(k);return;}}
+  if(mode!=='vr')return;
+  for(const h of hands){
+    if(!h.src)continue;
+    const l=tinner.worldToLocal(h.g.getWorldPosition(new V())),u=l.x/PW+0.5,v=l.y/PH+0.5;
+    const on=l.z<0.05&&l.z>-0.1&&u>=0&&u<=1&&v>=0&&v<=1;
+    if(h.tLock){if(!on)h.tLock=false;continue;}
+    if(!on)continue;
+    const i=travelHit(u*PCW,(1-v)*PCH);if(i>=0){pressTravel(i);h.tLock=true;haptic(h,0.5,40);}
+  }
+}
+function travelClick(){
+  if(game!=='world')return false;
+  panelRay.setFromCamera(new THREE.Vector2(0,0),camera);
+  const hit=panelRay.intersectObject(tplane)[0];if(!hit||hit.distance>4)return false;
+  const i=travelHit(hit.uv.x*PCW,(1-hit.uv.y)*PCH);if(i>=0)pressTravel(i);return true;
+}
+
 /* ---------- collision helper: push point p (radius r) out of ground & boxes ---------- */
-const _ab=new V(),_d=new V();
+const _ab=new V(),_d=new V(),_lv=new V();
 function pushOut(p,r){
   const q=p.clone(),t=new V();lastSlip=false;
-  if(q.y<r){t.y+=r-q.y;q.y=r;}
+  const gy=groundH?groundH(q.x,q.z):0;
+  if(q.y<gy+r){t.y+=gy+r-q.y;q.y=gy+r;}
   for(const b of boxes){
     if(q.x>b.min.x-r&&q.x<b.max.x+r&&q.y>b.min.y-r&&q.y<b.max.y+r&&q.z>b.min.z-r&&q.z<b.max.z+r){
       if(b.slip)lastSlip=true;
@@ -1075,6 +1153,31 @@ function pushOut(p,r){
       let k=o[0];for(const e of o)if(Math.abs(e[1])<Math.abs(k[1]))k=e;
       q[k[0]]+=k[1];t[k[0]]+=k[1];
     }
+  }
+  for(const b of obbs){ // a box turned around the vertical axis: test it in its own frame
+    if(q.x<b.min.x-r||q.x>b.max.x+r||q.y<b.min.y-r||q.y>b.max.y+r||q.z<b.min.z-r||q.z>b.max.z+r)continue;
+    const dx=q.x-b.cx,dz=q.z-b.cz,lx=b.c*dx-b.s*dz,lz=b.s*dx+b.c*dz;
+    if(lx<-b.hx-r||lx>b.hx+r||lz<-b.hz-r||lz>b.hz+r)continue;
+    const o=[[0,-b.hx-r-lx],[0,b.hx+r-lx],[1,b.min.y-r-q.y],[1,b.max.y+r-q.y],[2,-b.hz-r-lz],[2,b.hz+r-lz]];
+    let k=o[0];for(const e of o)if(Math.abs(e[1])<Math.abs(k[1]))k=e;
+    const px=k[0]===0?b.c*k[1]:k[0]===2?b.s*k[1]:0,pz=k[0]===0?-b.s*k[1]:k[0]===2?b.c*k[1]:0,py=k[0]===1?k[1]:0;
+    q.x+=px;q.y+=py;q.z+=pz;t.x+=px;t.y+=py;t.z+=pz;
+  }
+  for(const L of lathes){ // a turned shape (dome, statue, minaret): find the nearest point on its outline
+    if(q.x<L.min.x-r||q.x>L.max.x+r||q.y<L.min.y-r||q.y>L.max.y+r||q.z<L.min.z-r||q.z>L.max.z+r)continue;
+    _lv.set(q.x-L.cx,q.y-L.cy,q.z-L.cz);if(L.qi)_lv.applyQuaternion(L.qi);
+    const P=L.pts,N=P.length-1,rho=Math.hypot(_lv.x,_lv.z),ly=_lv.y;
+    let best=1e9,bx=0,by=0;
+    const seg=(x0,y0,x1,y1)=>{const dx=x1-x0,dy=y1-y0,l2=dx*dx+dy*dy;let u=l2>0?((rho-x0)*dx+(ly-y0)*dy)/l2:0;u=u<0?0:u>1?1:u;
+      const px=x0+dx*u,py=y0+dy*u,d=(rho-px)*(rho-px)+(ly-py)*(ly-py);if(d<best){best=d;bx=px;by=py;}};
+    for(let i=0;i<N;i++)seg(P[i][0],P[i][1],P[i+1][0],P[i+1][1]);
+    seg(P[N][0],P[N][1],0,P[N][1]);
+    let inside=false;
+    if(ly>=P[0][1]&&ly<=P[N][1])for(let i=0;i<N;i++){const a=P[i],c=P[i+1];if(c[1]>a[1]&&ly>=a[1]&&ly<=c[1]){inside=rho<a[0]+(c[0]-a[0])*(ly-a[1])/(c[1]-a[1]);break;}}
+    const d=Math.sqrt(best);if(d<1e-6||(!inside&&d>=r))continue;
+    const f=inside?(d+r)/d:-(r-d)/d,pr=(bx-rho)*f,pyy=(by-ly)*f,ux=rho>1e-6?_lv.x/rho:1,uz=rho>1e-6?_lv.z/rho:0;
+    _lv.set(pr*ux,pyy,pr*uz);if(L.q)_lv.applyQuaternion(L.q);
+    q.add(_lv);t.add(_lv);
   }
   for(const c of caps){
     if(q.x<c.min.x||q.x>c.max.x||q.y<c.min.y||q.y>c.max.y||q.z<c.min.z||q.z>c.max.z)continue;
@@ -1095,9 +1198,9 @@ const fmt=s=>s.toFixed(1).replace('.',',')+' s';
 const fleeSpeed=()=>Math.min(6,2.4+level*0.5)*S.pipp;
 
 function resetPlayer(){
-  const [sx,sz]=game==='maze'?[cx(START[0]),cx(START[1])]:[0,10];
+  const [sx,sy,sz]=game==='maze'?[cx(START[0]),0,cx(START[1])]:game==='world'?place.spawn:[0,0,10];
   // place the rig so the player's head (not the middle of the play space) lands on the start point
-  rig.position.set(sx-camera.position.x*(mode==='vr'),0,sz-camera.position.z*(mode==='vr'));
+  rig.position.set(sx-camera.position.x*(mode==='vr'),sy,sz-camera.position.z*(mode==='vr'));if(mode==='desk'){yaw=0;pitch=0;}
   vel.set(0,0,0);hist.length=0;for(const h of hands)h.touch=false;resetPortals();resetFoes();
 }
 function startRound(){level++;caught=0;placeBots();tStart=clock.elapsedTime;state='play';}
@@ -1181,9 +1284,9 @@ function physics(dt){
     // resting: stop quickly when slow, but keep most of the speed when you land from a fast throw
     const k=Math.pow(Math.hypot(vel.x,vel.z)<1.5?0.05:0.6,dt);vel.x*=k;vel.z*=k;
   }
-  if(game==='forest'){
-    const rr=Math.hypot(rig.position.x,rig.position.z);
-    if(rr>ARENA){rig.position.x*=ARENA/rr;rig.position.z*=ARENA/rr;vel.x*=-0.3;vel.z*=-0.3;}
+  if(game==='forest'||game==='world'){
+    const A=game==='world'?place.R:ARENA,rr=Math.hypot(rig.position.x,rig.position.z);
+    if(rr>A){rig.position.x*=A/rr;rig.position.z*=A/rr;vel.x*=-0.3;vel.z*=-0.3;}
   }else{
     const lim=MH-0.4;
     for(const a of ['x','z']){const hp=head[a],c=Math.max(-lim,Math.min(lim,hp));if(c!==hp){rig.position[a]+=c-hp;vel[a]=0;}}
@@ -1229,14 +1332,18 @@ renderer.setAnimationLoop(()=>{
     if(state==='done'&&t>nextAt){state='lobby';placeBots();resetPortals();}
     // game portals only in the lobby; inside a game only the way back is shown
     const inLobby=state==='lobby'||mode==='menu';
-    lobbyPortals.pipp.g.visible=lobbyPortals.maze.g.visible=inLobby;pippExit.g.visible=!inLobby;
+    lobbyPortals.pipp.g.visible=lobbyPortals.maze.g.visible=lobbyPortals.world.g.visible=inLobby;pippExit.g.visible=!inLobby;
     if(state==='lobby'&&mode!=='menu'){
       if(portalHit(lobbyPortals.pipp))startRound();
       else if(portalHit(lobbyPortals.maze))startMaze();
+      else if(portalHit(lobbyPortals.world))travel(lastPlace);
     }else if((state==='play'||state==='done')&&portalHit(pippExit))enterLobby();
-  }else{
+  }else if(game==='maze'){
     updMaze(dt,t);
     if(game==='maze'&&portalHit(exitPortal))enterLobby();
+  }else{
+    updTravel(t);
+    if(mode!=='menu'&&portalHit(worldExit))enterLobby();
   }
   updBoosts(dt,t);updSlingPicks(dt,t);updSling(dt,t);updStones(dt,t);updPanel(t);updSnakes(dt,t);updBirds(dt,t);
   for(let i=parts.length-1;i>=0;i--){const p=parts[i];p.life-=dt;p.v.y-=9.8*dt;p.m.position.addScaledVector(p.v,dt);p.m.rotation.x+=dt*6;
@@ -1244,6 +1351,7 @@ renderer.setAnimationLoop(()=>{
   sign.rotation.y=Math.atan2(head.x-sign.position.x,head.z-sign.position.z);
   const bs=(hurtMsg&&t<hurtMsg.until?' · '+hurtMsg.txt:'')+(boosting()?' · Boost '+Math.ceil(boostUntil-t)+' s':'')+(pickMsg&&t<pickMsg.until?' · Slangbella! +'+pickMsg.add:ammo>0?' · Stenar: '+ammo:'');
   if(mode==='menu')drawSign('Grenhopp',['Tryck händerna mot marken','och kasta dig framåt!']);
+  else if(game==='world')drawSign(place.name,[place.sub+bs,place.fact]);
   else if(game==='forest'){
     if(state==='lobby')drawSign('Lobbyn',['Gå in i en portal!'+bs,best?'Pippjakt-rekord: '+fmt(best):'Tryck ner i marken och dra bakåt']);
     else if(state==='play')drawSign('Pippjakt · runda '+level,['Fångade: '+caught+' av '+NBOTS,'Tid: '+fmt(t-tStart)+bs]);
@@ -1267,7 +1375,11 @@ function showMenu(){mode='menu';state='menu';setGame('forest');$('ui').hidden=fa
 if(location.hash==='#test')window.__grenhopp={
   move(x,z){rig.position.x=x;rig.position.z=z;vel.set(0,0,0);},
   info:()=>({game,state,mState,left,score,lives,level,boost:boosting(),ammo,stones:stones.length,portals:[lobbyPortals.pipp.g.visible,lobbyPortals.maze.g.visible,pippExit.g.visible]}),
-  give(n){ammo+=n;},
+  give(n){ammo+=n;},travel(k){travel(k);},place:()=>game==='world'?{key:place.key,R:place.R,spawn:place.spawn,boxes:boxes.length,obbs:obbs.length,caps:caps.length,lathes:lathes.length}:null,
+  tp(x,y,z){rig.position.set(x,y,z);vel.set(0,0,0);},rigY:()=>+rig.position.y.toFixed(2),
+  surf(x,z,y0){for(let y=y0;y>-130;y-=0.05){const c=pushOut(new V(x,y,z),0.05);if(c.lengthSq()>1e-8)return [+y.toFixed(2),c.toArray().map(v=>+v.toFixed(2))];}return null;},
+  pick(nx,ny){const rc=new THREE.Raycaster();rc.setFromCamera(new THREE.Vector2(nx,ny),camera);return rc.intersectObjects(scene.children,true).slice(0,3).map(h=>({d:+h.distance.toFixed(1),p:h.point.toArray().map(v=>+v.toFixed(1)),c:h.object.material.color?.getHexString(),map:!!h.object.material.map,parent:h.object.parent===worldGroup?'world':h.object.parent?.type,vis:h.object.visible}));},
+  tris:()=>renderer.info.render.triangles,calls:()=>renderer.info.render.calls,
   panel(b){pressPanel(b);},settings:()=>({...S}),look(y,p=0){yaw=y;pitch=p;},
   foes:()=>({sp:snakes.map(s=>[+s.segs[0].p.x.toFixed(2),+s.segs[0].p.z.toFixed(2),+s.dir.toFixed(2)]),bp:birds.map(b=>b.g.position.toArray().map(v=>+v.toFixed(2))),head:head.toArray().map(v=>+v.toFixed(2)),bd:birds.map(b=>+b.g.position.distanceTo(head).toFixed(2)),by:birds.map(b=>+b.g.position.y.toFixed(2)),sd:snakes.map(s=>+s.segs[0].p.distanceTo(head).toFixed(2)),snakes:snakes.map(s=>s.g.visible),birds:birds.map(b=>b.state+(b.g.visible?'':'(hidden)')),hurt:hurtMsg&&hurtMsg.txt,tStart}),
   shoot(){camera.getWorldPosition(tmp);const d=new V(0,0,-1).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()));fire(tmp.clone().addScaledVector(d,0.4),d.multiplyScalar(18));},
@@ -1300,7 +1412,7 @@ document.addEventListener('pointerlockchange',()=>{$('hint').hidden=mode!=='desk
 // desktop slingshot: hold the left mouse button to aim, let go to shoot
 renderer.domElement.addEventListener('mousedown',e=>{
   if(e.button!==0||mode!=='desk'||document.pointerLockElement!==renderer.domElement)return;
-  if(panelClick())return; // control station buttons first
+  if(panelClick()||travelClick())return; // control station and travel board buttons first
   if(ammo>0&&playingNow())aiming=true;
 });
 addEventListener('mouseup',e=>{if(e.button===0&&aiming){aiming=false;if(deskShot&&ammo>0)fire(deskShot.o,deskShot.v);deskShot=null;}});
