@@ -90,6 +90,11 @@ function tileUV(g,w,h,d,t,roof){
     uv.setXY(i,uv.getX(i)*span[f][0]/t[0],uv.getY(i)*span[f][1]/t[1]);}
 }
 
+// photo textures (CC0, polyhaven.com) in the tex folder, loaded the first time a place needs them
+const loader=new THREE.TextureLoader(),ptexCache={};
+function ptex(file,srgb,rep=1){const k=file+rep;if(ptexCache[k])return ptexCache[k];const t=loader.load('tex/'+file);
+  t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=aniso;t.repeat.set(rep,rep);if(srgb)t.colorSpace=THREE.SRGBColorSpace;return ptexCache[k]=t;}
+
 /* ---------- builder: collects shapes per material (merged into a few meshes) and colliders ---------- */
 class Build{
   constructor(seed){this.g=new THREE.Group();this.bk=new Map();this.col={boxes:[],caps:[],obst:[],obbs:[],lathes:[]};this.m=null;this.r=rng(seed);}
@@ -97,7 +102,7 @@ class Build{
   put(geo,m){if(geo.index)geo=geo.toNonIndexed();if(this.m)geo.applyMatrix4(this.m);if(!this.bk.has(m))this.bk.set(m,[]);this.bk.get(m).push(geo);}
   // y is the bottom of the box. yaw turns it around the vertical axis (then it gets a rotated-box collider)
   box(x,y,z,w,h,d,m,o={}){
-    const g=new THREE.BoxGeometry(w,h,d);if(o.tile)tileUV(g,w,h,d,o.tile,o.roof);
+    const g=new THREE.BoxGeometry(w,h,d);if(o.tile)tileUV(g,w,h,d,o.tile,o.roof);if(o.uvf)o.uvf(g);
     if(o.yaw)g.rotateY(o.yaw);g.translate(x,y+h/2,z);this.put(g,m);
     if(o.col===false||this.m)return;
     if(o.yaw){const c=Math.cos(o.yaw),s=Math.sin(o.yaw),ex=Math.abs(c)*w/2+Math.abs(s)*d/2,ez=Math.abs(s)*w/2+Math.abs(c)*d/2;
@@ -241,14 +246,21 @@ B.paris=()=>{
   for(const s of[-1,1])b.lathe(240+s*12,60,-315,[[4,0],[3.5,4],[0.01,7]],pale,{seg:10,col:false});
   b.box(380,0,-49,50,30,16,pale);for(const s of[-1,1])b.box(352,0,-49+s*5,12,62,8,pale);b.cyl(new V(385,30,-49),new V(385,75,-49),2,pale,{r2:0.2,col:false});
   b.box(130,0,330,34,140,22,mat(0x2e3a44));
-  return {b,spawn:[0,0,40],R:140,groundH:()=>-3,fog:[90,520],far:700};
+  return {b,spawn:[0,0,40],focus:[0,22,0,14],R:140,groundH:()=>-3,fog:[90,520],far:700};
 };
 
 /* --- Giza: the three pyramids, the Sphinx, the Nile and Cairo beyond it --- */
 B.giza=()=>{
-  const b=new Build(22),st=mat(0xffffff,'stone'),cas=mat(0xf3ead6);
-  b.ground(0xd8b97c);
-  const pyr=(x,z,half,steps,inset,casing=0)=>{for(let k=0;k<steps;k++){const h=half-k*inset;b.box(x,k,z,2*h,1,2*h,k>=steps-casing?cas:st,{tile:[4,1]});}};
+  const b=new Build(22),cas=mat(0xf3ead6);
+  // real photo textures: sandstone blocks (with a normal map for the joints) and desert sand
+  const st=new THREE.MeshLambertMaterial({map:ptex('large_sandstone_blocks_diff_1k.jpg',1),normalMap:ptex('large_sandstone_blocks_nor_gl_1k.jpg'),color:new THREE.Color(2.1,1.65,1.1)});
+  const sandM=new THREE.MeshLambertMaterial({map:ptex('sand_01_diff_1k.jpg',1,700),normalMap:ptex('sand_01_nor_gl_1k.jpg',0,700),color:new THREE.Color(1.5,1.3,1.0)});
+  b.disc(0,0,1200,sandM,{seg:64});
+  // the texture is 3 x 3 m: each 1 m step shows one row band of blocks, shifted so joints don't line up
+  const pyrUV=(g,w,d,k)=>{const uv=g.attributes.uv,span=[d,d,w,w,w,w];
+    for(let f=0;f<6;f++)for(let i=0;i<4;i++){const j=f*4+i,u=uv.getX(j),v=uv.getY(j);
+      if(f===2||f===3)uv.setXY(j,u*w/3,v*d/3);else uv.setXY(j,u*span[f]/3+k*0.37,0.22+v*0.333);}};
+  const pyr=(x,z,half,steps,inset,casing=0)=>{for(let k=0;k<steps;k++){const h=half-k*inset,top=k>=steps-casing;b.box(x,k,z,2*h,1,2*h,top?cas:st,{uvf:top?null:g=>pyrUV(g,2*h,2*h,k)});}};
   pyr(0,0,22,28,0.78);pyr(-52,-46,20,25,0.79,5);pyr(-92,-88,10.5,13,0.78);
   for(let k=0;k<3;k++)pyr(36,-14+k*11,4,5,0.75);
   b.box(0,6,22.05,2.4,2.6,0.4,mat(0x3b2f22),{col:false});
@@ -274,7 +286,7 @@ B.giza=()=>{
     b.lathe(x,h,z,[[1.4,0],[1.4,0.6],[0.01,3.5]],mi,{seg:8,col:false});}
   for(let i=0;i<12;i++){const x=b.R(220,460),z=b.R(-360,360),r=b.R(5,10);b.box(x,0,z,2.4*r,b.R(8,14),2.4*r,mat(0xd9c6a0),{col:false});}
   b.cyl(new V(250,0,-40),new V(250,95,-40),3.5,mat(0xc6b79a),{col:false,r2:2.5});b.lathe(250,95,-40,[[2.5,0],[5,3],[5,6],[2,8],[0.01,12]],mat(0xc6b79a),{seg:12,col:false});
-  return {b,spawn:[12,0,52],R:130,fog:[90,480],far:700};
+  return {b,spawn:[12,0,52],focus:[0,12,0,16],R:130,fog:[90,480],far:700};
 };
 
 /* --- New York: the Statue of Liberty on its island, Manhattan across the water --- */
@@ -320,7 +332,7 @@ B.ny=()=>{
   b.box(-95,0.3,-45,26,10,12,mat(0xffffff,'brick'),{tile:[10,10],roof:true});
   for(const s of[-1,1])for(const t of[-1,1]){b.box(-95+s*12,10.3,-45+t*5,2.4,4,2.4,mat(0xe8e2d6));b.lathe(-95+s*12,14.3,-45+t*5,[[1.5,0],[1.2,1.5],[0.01,2.6]],mat(0x7a8f8a),{seg:8});}
   b.box(28,-2.8,-34,5,2.4,16,mat(0xf2f2f2));b.box(28,-0.4,-34,4.2,2,10,mat(0x2c5a8c));b.box(28,1.6,-34,4.6,0.2,11,mat(0xf2f2f2));
-  return {b,spawn:[0,0,30],R:48,groundH:()=>-3,fog:[120,700],far:900};
+  return {b,spawn:[0,0,30],focus:[0,24,0,9],R:48,groundH:()=>-3,fog:[120,700],far:900};
 };
 
 /* --- London: Big Ben, the Houses of Parliament, the Thames and the London Eye --- */
@@ -366,7 +378,7 @@ B.london=()=>{
   b.lathe(300,25,260,[[14,0],[14,10],[13,14],[8,22],[0.01,26]],mat(0xc9c3b4),{seg:16,col:false});b.box(300,0,260,40,25,60,mat(0xffffff,'portland'),{tile:[12,12],roof:true,col:false});
   b.lathe(340,0,180,[[9,0],[13,30],[12,60],[7,80],[0.01,88]],mat(0x5f7d8f),{seg:14,col:false});
   const sh=new THREE.CylinderGeometry(0.5,26,170,4,1);sh.rotateY(PI/4);sh.translate(380,85,-120);b.put(sh,mat(0xa9c7d8));
-  return {b,spawn:[-8,0,40],R:160,groundH:()=>-3,fog:[100,560],far:750};
+  return {b,spawn:[-8,0,40],focus:[0,24,0,8],R:160,groundH:()=>-3,fog:[100,560],far:750};
 };
 
 /* --- Pisa: the leaning tower (you can walk round its galleries), cathedral and baptistery --- */
@@ -404,7 +416,7 @@ B.pisa=()=>{
   b.city({n:300,at:b=>ring(b,-40,0,95,340),w:[8,16],h:[8,16],types:['ochre','cream','ochre'],roof:0xb5532f,roofH:2.5,avoid:(x,z)=>x>-180&&x<40&&z>-70&&z<45});
   for(let i=0;i<26;i++){const [x,z]=ring(b,0,0,380,520);b.sph(x,-6,z,1,mat(i%2?0x8aa85a:0x9cb469),{s:[b.R(60,110),b.R(20,40),b.R(50,90)],ws:10,hs:6});}
   for(let i=0;i<40;i++){const [x,z]=ring(b,0,0,60,200);if(x>-180&&x<40&&z>-70&&z<45)continue;b.tree(x,0,z,'cypress',b.R(1,1.5),false);}
-  return {b,spawn:[6,0,40],R:140,fog:[90,480],far:700};
+  return {b,spawn:[6,0,40],focus:[1,15,0,8],R:140,fog:[90,480],far:700};
 };
 
 /* --- Rome: the Colosseum (walk in through a gate), the Arch of Constantine and the Forum --- */
@@ -436,7 +448,7 @@ B.rome=()=>{
   b.city({n:280,at:b=>ring(b,0,0,120,360),w:[10,20],h:[10,22],types:['ochre','cream','ochre'],roof:0xb5532f,roofH:2.5,avoid:(x,z)=>x<-110&&x>-200&&z<-40&&z>-120});
   b.box(-150,0,-80,70,22,20,mat(0xf2efe6));b.box(-150,22,-80,60,8,14,mat(0xffffff,'pisa'),{tile:[2.4,3.4]});for(const s of[-1,1])b.box(-150+s*28,30,-80,4,4,4,mat(0x3f4a3c));
   b.box(-380,0,-160,40,30,60,mat(0xe7dcc4));b.lathe(-380,30,-160,[[14,0],[14,12],[13,16],[9,24],[3,29],[0.01,30]],mat(0x8a9a9e),{seg:18,col:false});
-  return {b,spawn:[0,0,52],R:140,fog:[90,480],far:700};
+  return {b,spawn:[0,0,52],focus:[0,8,0,22],R:140,fog:[90,480],far:700};
 };
 
 /* --- The Great Wall: a wall with stairs and watchtowers along mountain ridges --- */
@@ -462,7 +474,7 @@ B.wall=()=>{
   }
   for(let i=0;i<260;i++){const x=b.R(-300,300),z=b.R(-300,300);if(Math.abs(x-xr(z))<10)continue;const y=H(x,z);b.tree(x,y-0.2,z,'round',b.R(0.6,1),false);}
   b.peaks(28,330,470,60,150,[0x7d93a6,0x8aa0b3,0x94a9ba]);
-  return {b,spawn:[0,spawnY,0],R:230,groundH:H,fog:[60,430],far:650};
+  return {b,spawn:[0,spawnY,0],focus:[xr(-40),Hc(-40)+6,-40,10],R:230,groundH:H,fog:[60,430],far:650};
 };
 
 /* --- Sydney: the Opera House shells, and the Harbour Bridge you can climb --- */
@@ -503,7 +515,7 @@ B.sydney=()=>{
   for(let i=0;i<70;i++)b.tree(b.R(40,280),0,b.R(75,235),'round',b.R(1,1.5));
   b.city({n:170,at:rect(-420,420,-430,-185),w:[8,14],h:[5,9],types:['cream','brick'],roof:0xa64b2a,roofH:2.5,avoid:(x,z)=>Math.abs(x-BX)<16});
   for(const [fx,fz] of[[-50,20],[-75,-10]]){b.box(fx,-1.6,fz,4,1.8,13,mat(0x2f6b3a));b.box(fx,0.2,fz,3.4,2,9,mat(0xe9dfb8));b.box(fx,2.2,fz,3.8,0.2,10,mat(0x2f6b3a));}
-  return {b,spawn:[0,0,42],R:230,groundH:()=>-3,fog:[100,560],far:750};
+  return {b,spawn:[0,0,42],focus:[-10,12,-15,16],R:230,groundH:()=>-3,fog:[100,560],far:750};
 };
 
 /* --- Rio de Janeiro: Christ the Redeemer on the summit, the city and Sugarloaf far below --- */
@@ -536,7 +548,7 @@ B.rio=()=>{
     avoid:(x,z)=>{const h=H(x,z);return h<-119.5||h>-112||Math.hypot(x+70,z+95)<42;}});
   b.lathe(-200,-118,120,[[30,0],[30,6],[24,7]],mat(0xdcdcdc),{seg:24,col:false});b.disc(-200,120,24,mat(0x4f9a3a),{y:-117.5,seg:24});
   b.cyl(new V(112,H(112,-232)+1,-232),new V(150,H(150,-260)+1,-260),0.08,mat(0x333333),{col:false});b.box(131,H(112,-232)-6,-246,2,2,2.6,mat(0xd94f4f),{col:false});
-  return {b,spawn:[0,0,12.5],R:400,groundH:H,fog:[150,820],far:950};
+  return {b,spawn:[0,0,12.5],focus:[0,16,0,8],R:400,groundH:H,fog:[150,820],far:950};
 };
 
 /* --- Agra: the Taj Mahal at the end of the long pool, with its four minarets --- */
@@ -573,7 +585,7 @@ B.taj=()=>{
   b.flat(0,-95,1400,120,mat(0x6d8f8a,null,{po:1}));b.flat(0,-250,1400,190,mat(0xc9b48a,null,{po:1}));
   b.city({n:240,at:b=>ring(b,0,30,130,380),w:[8,18],h:[6,16],types:['cairo','cream','ochre'],avoid:(x,z)=>z<-30});
   for(let i=0;i<60;i++){const x=b.R(-400,400),z=b.R(-330,-170);b.tree(x,0,z,'round',b.R(1,1.6),false);}
-  return {b,spawn:[0,0,88],R:120,fog:[90,480],far:700};
+  return {b,spawn:[0,0,88],focus:[0,25,0,16],R:120,fog:[90,480],far:700};
 };
 
 const PLACES=[
@@ -590,7 +602,7 @@ const PLACES=[
 ];
 function build(key){
   const info=PLACES.find(p=>p.key===key),p=B[key]();p.b.finish();
-  return {key,g:p.b.g,col:p.b.col,spawn:p.spawn,R:p.R,fog:p.fog||[90,480],far:p.far||700,groundH:p.groundH||null,...info};
+  return {key,g:p.b.g,col:p.b.col,spawn:p.spawn,focus:p.focus,R:p.R,fog:p.fog||[90,480],far:p.far||700,groundH:p.groundH||null,...info};
 }
 return {PLACES,build};
 }

@@ -3,7 +3,8 @@
 Du rör dig bara med armarna. Skogen är en lobby med portaler till spelen:
 - **Pippjakt** – fånga fem pippar så fort du kan.
 - **Häcklabyrinten** – plocka alla glödbär, undvik taggisarna, ät körsbär för att jaga dem.
-- **Världsresan** – tio kända platser att klättra på: Eiffeltornet, pyramiderna i Giza, Frihetsgudinnan, Big Ben och London Eye, Lutande tornet i Pisa, Colosseum, Kinesiska muren, Operahuset och Harbour Bridge i Sydney, Kristusstatyn i Rio och Taj Mahal. Välj resmål på resetavlan; portalen bakom dig går hem till lobbyn.
+- **Fotosafari** – kameran i höger hand, sex fotouppdrag (pippar, fåglar, ormar och den gyllene pippen) med upp till tre stjärnor per bild. Bilderna hamnar på fotoväggen i lobbyn och i Fotoalbum på startsidan (klicka för att spara).
+- **Världsresan** – tio kända platser att klättra på: Eiffeltornet, pyramiderna i Giza, Frihetsgudinnan, Big Ben och London Eye, Lutande tornet i Pisa, Colosseum, Kinesiska muren, Operahuset och Harbour Bridge i Sydney, Kristusstatyn i Rio och Taj Mahal. Ta vykort med kameran. Välj resmål på resetavlan; portalen bakom dig går hem till lobbyn.
 
 Boosters (blåa klot med gula ringar) ger 8 sekunders fart.
 Fiender: ormar i Pippjakt och dykande fåglar i båda spelen (slå undan fåglarna med handen, skjut dem med slangbellan). Antal ställs in på kontrollstationen.
@@ -38,3 +39,6 @@ bildrutorna sparas, så när du släpper flyger du iväg.
 
 Bra att skruva på: `MAXV` (maxfart), `GRAV`, multiplikatorn `1.15` (kast-styrka),
 `fleeSpeed()` (hur snabba pipparna är).
+
+## Texturer
+Pyramidernas sten och ökensanden i `tex/` kommer från [Poly Haven](https://polyhaven.com) (CC0, fria att använda).

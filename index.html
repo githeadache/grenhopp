@@ -38,6 +38,8 @@ button:disabled{opacity:.55;cursor:default}
 #hudt{background:#16402a;color:#eef8e4;font:700 18px "Baloo 2",system-ui;padding:8px 16px;border-radius:12px}
 #back{pointer-events:auto;min-height:44px}
 #hint{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:rgba(22,64,42,.9);color:#eef8e4;padding:8px 16px;border-radius:12px;font-size:15px;pointer-events:none}
+#vf{position:fixed;left:50%;top:50%;width:min(60vw,80vh);aspect-ratio:4/3;transform:translate(-50%,-50%);border:3px solid rgba(255,255,255,.85);border-radius:10px;box-shadow:0 0 0 2000px rgba(0,0,0,.18);pointer-events:none}
+#album{margin-top:14px}#album h3{margin:0 0 6px;font-size:18px}#albumGrid{display:flex;flex-wrap:wrap;gap:6px}#albumGrid img{width:96px;height:72px;object-fit:cover;border-radius:6px;display:block}
 #cross{position:fixed;left:50%;top:50%;width:8px;height:8px;margin:-4px;border-radius:50%;background:#fff;box-shadow:0 0 0 2px rgba(0,0,0,.3);pointer-events:none}
 @media(max-width:600px){h1{font-size:38px}.card{padding:20px}#ui{padding:12px}}
 </style>
@@ -56,16 +58,19 @@ button:disabled{opacity:.55;cursor:default}
   <p id="rules">Du börjar i skogen, som är lobbyn. Gå in i en portal för att spela:<br>
     <b>Pippjakt:</b> fånga alla fem pippar genom att nudda dem.<br>
     <b>Häcklabyrinten:</b> plocka alla glödbär och akta dig för taggisarna. Ät ett körsbär, så kan du jaga dem en stund!<br>
-    <b>Världsresan:</b> res till tio kända platser och klättra på Eiffeltornet, pyramiderna, Big Ben och mycket mer. Välj nästa resmål på resetavlan.</p>
+    <b>Fotosafari:</b> fota pippar, fåglar, ormar och den gyllene pippen. Kameran sitter i höger hand, tryck på avtryckaren för att ta bilden. På datorn: klicka.<br>
+    <b>Världsresan:</b> ta vykort med kameran och res till tio kända platser och klättra på Eiffeltornet, pyramiderna, Big Ben och mycket mer. Välj nästa resmål på resetavlan.</p>
   <div class="btns">
     <button id="vr" disabled>Söker VR …</button>
     <button id="desk" class="ghost">Testa på datorn</button>
   </div>
   <p id="note" class="small">Laddar 3D-motorn …</p>
+  <div id="album" hidden><h3>Fotoalbum</h3><p class="small">Klicka på en bild för att spara den.</p><div id="albumGrid"></div></div>
 </div></div>
 <div id="hud" hidden><span id="hudt"></span><button id="back" class="ghost">Meny</button></div>
 <div id="hint" hidden>Klicka för att styra · WASD går · mellanslag hoppar · Esc släpper musen</div>
 <div id="cross" hidden></div>
+<div id="vf" hidden></div>
 <script>addEventListener('error',e=>{const n=document.getElementById('note');if(n)n.textContent='Något gick fel: '+e.message})</script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 <script type="module">
@@ -268,8 +273,8 @@ function rock(x,z,s,collide=true,detail=2){
 }
 
 // keep the start point and the two lobby portals free of trees and rocks
-const PORTALS=[{x:-3.5,z:6.5,key:'pipp'},{x:3.5,z:6.5,key:'maze'},{x:0,z:4.3,key:'world'}];
-const RESERVED=[[0,10],...PORTALS.map(p=>[p.x,p.z])];
+const PORTALS=[{x:-3.5,z:6.5,key:'pipp'},{x:3.5,z:6.5,key:'maze'},{x:0,z:4.3,key:'world'},{x:-7.5,z:9.5,key:'photo'}];
+const RESERVED=[[0,10],[-4.6,13.8],...PORTALS.map(p=>[p.x,p.z])];
 const reserved=(x,z,r)=>RESERVED.some(p=>Math.hypot(p[0]-x,p[1]-z)<r);
 // forest inside the arena: spread out, keep the middle and the spawn point free
 const placed=[];
@@ -721,11 +726,11 @@ function placeSling(bow,dir,draw){
 const anyBtn=h=>{const b=h.src?.gamepad?.buttons;return !!b&&[0,4,5].some(i=>b[i]?.pressed);}; // trigger, A/X, B/Y
 function updSling(dt,t){
   aimPts.visible=marker.visible=bowModel.visible=bands.visible=false;
-  idleSling.visible=mode==='vr'&&ammo>0&&!loaded;
+  idleSling.visible=mode==='vr'&&ammo>0&&!loaded&&!camOn();
   if(mode==='vr'){
     const press=hands.map(anyBtn),edge=press.map((p,i)=>p&&!btnPrev[i]);btnPrev[0]=press[0];btnPrev[1]=press[1];
     const [h0,h1]=hands;
-    if(!h0.src||!h1.src||ammo<=0||!playingNow()){loaded=false;return;}
+    if(!h0.src||!h1.src||ammo<=0||!playingNow()||camOn()){loaded=false;return;}
     const a=h0.g.getWorldPosition(new V()),b=h1.g.getWorldPosition(new V());
     if(!loaded){
       if(a.distanceTo(b)<0.15&&!h0.touch&&!h1.touch){loaded=true;tone(500,700,0.06,'square',0.08);haptic(h0,0.3,30);haptic(h1,0.3,30);}
@@ -784,7 +789,7 @@ const slingPicks=[0,1].map(()=>{
   g.visible=false;scene.add(g);return {g,active:false,respawnAt:0,base:[0,0,0]};
 });
 function updSlingPicks(dt,t){
-  const n=game==='forest'?2:game==='maze'?1:0,playing=playingNow();
+  const n=game==='forest'&&state!=='photo'?2:game==='maze'?1:0,playing=playingNow();
   slingPicks.forEach((p,k)=>{
     if(k>=n||mode==='menu'){p.g.visible=false;return;}
     if(!p.active){if(playing&&t>p.respawnAt){p.base=boostSpot();p.active=true;p.g.visible=true;}return;}
@@ -832,13 +837,14 @@ function spawnSnake(s){
   s.active=true;s.biteCool=0;
 }
 function updSnakes(dt,t){
-  const n=game==='forest'&&state==='play'&&mode!=='menu'?[0,1,2,3][S.foes]:0;
+  const photo=state==='photo';
+  const n=game==='forest'&&mode!=='menu'?(state==='play'?[0,1,2,3][S.foes]:photo?2:0):0;
   snakes.forEach((s,k)=>{
     if(k>=n){s.g.visible=false;return;}
     if(!s.active){if(t<s.respawnAt){s.g.visible=false;return;}spawnSnake(s);}
     s.g.visible=true;
     const h=s.segs[0].p,retreat=t<s.biteCool;
-    let want=Math.atan2(head.x-h.x,head.z-h.z)+(retreat?Math.PI:0);
+    let want=photo?s.dir+Math.sin(t*0.4+k*2)*0.8:Math.atan2(head.x-h.x,head.z-h.z)+(retreat?Math.PI:0);
     s.ph+=dt*7;want+=Math.sin(s.ph)*0.55; // the snake's wiggle
     const da=((want-s.dir+Math.PI*3)%(Math.PI*2))-Math.PI;s.dir+=da*Math.min(1,dt*3);
     const sp=(1.4+level*0.15)*(retreat?1.3:1),nx=h.x+Math.sin(s.dir)*sp*dt,nz=h.z+Math.cos(s.dir)*sp*dt;
@@ -850,7 +856,7 @@ function updSnakes(dt,t){
     s.segs.forEach(g=>g.m.position.copy(g.p));
     s.segs[0].m.rotation.y=s.dir;s.hd.position.copy(h);s.hd.rotation.y=s.dir;
     s.tongue.scale.z=Math.sin(t*14+k)>0.3?1:0.01; // flicking tongue
-    if(!retreat&&nearPlayer(h.x,h.y,h.z,0.55,0.3)){hurt(new V(head.x-h.x,0,head.z-h.z),t);s.biteCool=t+6;tone(1400,900,0.12,'square',0.08);}
+    if(!photo&&!retreat&&nearPlayer(h.x,h.y,h.z,0.55,0.3)){hurt(new V(head.x-h.x,0,head.z-h.z),t);s.biteCool=t+6;tone(1400,900,0.12,'square',0.08);}
   });
 }
 // bird: circles high up, screeches as a warning, then dives at you. Slap it away with a hand!
@@ -868,9 +874,10 @@ const birds=[0,1,2].map(k=>{
 });
 const BDIVE=9;
 function updBirds(dt,t){
-  const playing=mode!=='menu'&&((game==='forest'&&state==='play')||(game==='maze'&&mState==='play'));
-  const n=!playing?0:game==='forest'?[0,1,2,3][S.foes]:[0,1,1,2][S.foes];
-  const R0=game==='forest'?12:8;
+  const photo=game==='forest'&&state==='photo';
+  const playing=mode!=='menu'&&((game==='forest'&&state==='play')||photo||(game==='maze'&&mState==='play'));
+  const n=!playing?0:photo?2:game==='forest'?[0,1,2,3][S.foes]:[0,1,1,2][S.foes];
+  const R0=photo?9:game==='forest'?12:8;
   birds.forEach((b,k)=>{
     if(k>=n){b.g.visible=false;if(b.state!=='dead')b.state='off';return;}
     if(b.state==='dead'&&t<b.respawnAt){b.g.visible=false;return;}
@@ -882,8 +889,8 @@ function updBirds(dt,t){
     const p=b.g.position,toHead=head.clone().sub(p);let want;
     if(b.state==='circle'){
       b.ang+=dt*0.35*(k%2?1:-1);
-      want=new V(Math.cos(b.ang)*R0,8.5+k,Math.sin(b.ang)*R0).sub(p).setLength(5);
-      if(t>b.timer){b.state='warn';b.timer=t+1;tone(1800,2600,0.25,'sawtooth',0.07);tone(2600,1500,0.3,'sawtooth',0.07,0.25);}
+      want=new V(Math.cos(b.ang)*R0,photo?4.5+k*1.5:8.5+k,Math.sin(b.ang)*R0).sub(p).setLength(5);
+      if(t>b.timer&&!photo){b.state='warn';b.timer=t+1;tone(1800,2600,0.25,'sawtooth',0.07);tone(2600,1500,0.3,'sawtooth',0.07,0.25);}
     }else if(b.state==='warn'){
       want=new V(0,0,0);p.y+=Math.sin(t*40)*0.01; // hovers and trembles: here it comes!
       if(t>b.timer){b.state='dive';b.diveT=t;b.minD=1e9;b.vel.copy(toHead).setLength(BDIVE);}
@@ -982,7 +989,8 @@ function makePortal(label,c1,c2,parentGroup,x,z,rotY){
 const lobbyPortals={
   pipp:makePortal('Pippjakt',0xffb703,0xfb5607,forestGroup,PORTALS[0].x,PORTALS[0].z,0),
   maze:makePortal('Häcklabyrinten',0x3a86ff,0x8338ec,forestGroup,PORTALS[1].x,PORTALS[1].z,0),
-  world:makePortal('Världsresan',0x06d6a0,0x118ab2,forestGroup,PORTALS[2].x,PORTALS[2].z,0)
+  world:makePortal('Världsresan',0x06d6a0,0x118ab2,forestGroup,PORTALS[2].x,PORTALS[2].z,0),
+  photo:makePortal('Fotosafari',0xff70a6,0xffd670,forestGroup,PORTALS[3].x,PORTALS[3].z,Math.PI/2)
 };
 const exitPortal=makePortal('Till lobbyn',0x80ed99,0x22577a,mazeGroup,cx(START[0]),(START[1]+1-MN/2)*CELL-HEDGE_T/2-0.15,0);
 // A portal fires when the head passes through its disc anywhere inside the ring, at any speed
@@ -1069,7 +1077,7 @@ function panelClick(){
   const b=hitButton(hit.uv.x*PCW,(1-hit.uv.y)*PCH);if(b)pressPanel(b);return true;
 }
 function resetPortals(){for(const p of [...Object.values(lobbyPortals),exitPortal,pippExit,worldExit]){p.armed=false;p.prevZ=undefined;}}
-function enterLobby(){setGame('forest');state='lobby';placeBots();resetPlayer();resetPortals();}
+function enterLobby(){setGame('forest');state='lobby';setGold(false);placeBots();resetPlayer();resetPortals();}
 
 /* ---------- Världsresan: famous places, a travel board to pick the next one, a portal home ---------- */
 const travelKit=makeTravel(THREE,mergeGeometries,ANISO);
@@ -1138,6 +1146,135 @@ function travelClick(){
   panelRay.setFromCamera(new THREE.Vector2(0,0),camera);
   const hit=panelRay.intersectObject(tplane)[0];if(!hit||hit.distance>4)return false;
   const i=travelHit(hit.uv.x*PCW,(1-hit.uv.y)*PCH);if(i>=0)pressTravel(i);return true;
+}
+
+/* ---------- camera: Fotosafari in the forest, postcards on the world tour ---------- */
+// The camera sits in the right hand: lens forward, a live screen facing you. Trigger or A/B takes the picture.
+const PHW=480,PHH=360,FOV=50;
+const photoCam=new THREE.PerspectiveCamera(FOV,PHW/PHH,0.1,700);
+const shotRT=new THREE.WebGLRenderTarget(PHW,PHH),viewRT=new THREE.WebGLRenderTarget(256,192);
+const camModel=new THREE.Group();camModel.visible=false;
+{const body=new THREE.Mesh(new THREE.BoxGeometry(0.13,0.085,0.05),M(0x2b2f36));camModel.add(body);
+  const lens=new THREE.Mesh(new THREE.CylinderGeometry(0.026,0.03,0.04,16),M(0x15171a));lens.rotation.x=Math.PI/2;lens.position.z=-0.045;camModel.add(lens);
+  const btn=new THREE.Mesh(new THREE.CylinderGeometry(0.011,0.011,0.012,10),M(0xd62828));btn.position.set(0.04,0.048,0);camModel.add(btn);}
+const camScreenMat=new THREE.MeshBasicMaterial({map:viewRT.texture});
+const camScreen=new THREE.Mesh(new THREE.PlaneGeometry(0.112,0.084),camScreenMat);camScreen.position.z=0.0255;camModel.add(camScreen);
+camModel.position.set(0,0.06,-0.02);camModel.add(photoCam);photoCam.position.z=-0.07;
+// the frozen picture shown on the camera screen after a shot, with stars
+const frozenC=document.createElement('canvas');frozenC.width=PHW;frozenC.height=PHH;const fz=frozenC.getContext('2d');
+const frozenTex=new THREE.CanvasTexture(frozenC);frozenTex.colorSpace=THREE.SRGBColorSpace;
+let frozenUntil=0;
+const camOn=()=>mode!=='menu'&&((game==='forest'&&state==='photo'&&!pDone)||game==='world');
+const camHand=()=>hands.find(h=>h.src?.handedness==='right')||hands[1];
+// render the scene from the photo camera into a texture (outside the headset's own view)
+function renderFrom(rt,cam){
+  const xrOn=renderer.xr.enabled,prev=renderer.getRenderTarget(),cv=camModel.visible;
+  renderer.xr.enabled=false;camModel.visible=false;renderer.setRenderTarget(rt);renderer.render(scene,cam);
+  renderer.setRenderTarget(prev);renderer.xr.enabled=xrOn;camModel.visible=cv;
+}
+const LUT=new Uint8Array(256);for(let i=0;i<256;i++){const v=i/255;LUT[i]=Math.round(255*(v<=0.0031308?12.92*v:1.055*Math.pow(v,1/2.4)-0.055));}
+// album: the latest photos, kept in the browser
+let album=[];try{album=JSON.parse(localStorage.getItem('grenhopp-photos')||'[]')}catch(e){}
+let postcards={};try{postcards=JSON.parse(localStorage.getItem('grenhopp-vykort')||'{}')}catch(e){}
+function saveAlbum(){for(;;){try{localStorage.setItem('grenhopp-photos',JSON.stringify(album));return;}catch(e){if(album.length<=1)return;album.shift();}}}
+// what is in the picture: things worth photographing, how big they look and if anything is in the way
+function subjects(){
+  const L=[];
+  if(game==='forest'){
+    for(const b of bots)if(!b.dead&&b.g.visible)L.push({kind:b.gold?'gold':'pipp',p:b.g.position.clone(),r:0.42,hop:b.g.position.y>0.62});
+    for(const b of birds)if(b.g.visible)L.push({kind:'bird',p:b.g.position.clone(),r:0.45});
+    for(const s of snakes)if(s.g.visible)L.push({kind:'snake',p:s.segs[SN>>1].p.clone(),r:1.1});
+  }else if(game==='world'&&place.focus)L.push({kind:'landmark',p:new V(place.focus[0],place.focus[1],place.focus[2]),r:place.focus[3],open:true});
+  return L;
+}
+function judge(cam){
+  cam.updateMatrixWorld();const cp=cam.getWorldPosition(new V()),tanH=Math.tan(cam.fov*Math.PI/360),seen=[];
+  for(const s of subjects()){
+    const v=s.p.clone().project(cam);if(v.z>1||Math.abs(v.x)>1||Math.abs(v.y)>1)continue;
+    const d=cp.distanceTo(s.p),size=s.r/(d*tanH);if(size<0.03)continue;
+    let hidden=false;
+    if(!s.open){const dir=s.p.clone().sub(cp).normalize();for(let x=0.3;x<d-s.r;x+=0.25)if(pushOut(cp.clone().addScaledVector(dir,x),0.01).lengthSq()>0){hidden=true;break;}}
+    if(!hidden)seen.push({...s,size,center:Math.hypot(v.x,v.y)});
+  }
+  return seen;
+}
+const starsBy=(v,th)=>th.filter(x=>v>=x).length;
+const bestOf=(seen,f,th,kinds)=>{let b=0;for(const s of seen)if(kinds.includes(s.kind)&&(!f||f(s)))b=Math.max(b,starsBy(s.size,th)-(s.center>0.6?1:0));return Math.max(0,b);};
+const MISSIONS=[
+  {txt:'Fota en pipp på nära håll',miss:'Gå närmare en pipp!',test:s=>bestOf(s,null,[0.18,0.32,0.5],['pipp','gold'])},
+  {txt:'Fota tre pippar på samma bild',miss:'Få med tre pippar!',test:s=>{const n=s.filter(x=>(x.kind==='pipp'||x.kind==='gold')&&x.size>0.05).length;return n>=5?3:n===4?3:n===3?2:0;}},
+  {txt:'Fota en fågel',miss:'Sikta på en fågel i luften!',test:s=>bestOf(s,null,[0.05,0.1,0.18],['bird'])},
+  {txt:'Fota en orm',miss:'Hitta en orm på marken!',test:s=>bestOf(s,null,[0.15,0.3,0.45],['snake'])},
+  {txt:'Fota en pipp mitt i ett hopp',miss:'Ta bilden när pippen är i luften!',test:s=>bestOf(s,x=>x.hop,[0.1,0.22,0.38],['pipp','gold'])},
+  {txt:'Fota den gyllene pippen',miss:'Den gyllene pippen är snabb, smyg på den!',test:s=>bestOf(s,null,[0.08,0.16,0.28],['gold'])},
+];
+let mission=0,pStars=[],pDone=false,pDoneAt=0,photoMsg=null,photoBest=0;
+try{photoBest=parseInt(localStorage.getItem('grenhopp-photobest'))||0}catch(e){}
+const totStars=()=>pStars.reduce((a,b)=>a+b,0);
+function takePhoto(){
+  const t=clock.elapsedTime;let cam=photoCam;
+  if(mode!=='vr'){cam=new THREE.PerspectiveCamera(FOV,PHW/PHH,0.1,camera.far);camera.getWorldPosition(cam.position);camera.getWorldQuaternion(cam.quaternion);}
+  renderFrom(shotRT,cam);
+  const px=new Uint8Array(PHW*PHH*4);renderer.readRenderTargetPixels(shotRT,0,0,PHW,PHH,px);
+  const img=fz.createImageData(PHW,PHH);
+  for(let y=0;y<PHH;y++)for(let x=0;x<PHW;x++){const s=((PHH-1-y)*PHW+x)*4,d=(y*PHW+x)*4;img.data[d]=LUT[px[s]];img.data[d+1]=LUT[px[s+1]];img.data[d+2]=LUT[px[s+2]];img.data[d+3]=255;}
+  fz.putImageData(img,0,0);
+  const seen=judge(cam);let label,stars=0,ok=false;
+  if(game==='world'){
+    const lm=seen.find(s=>s.kind==='landmark'&&s.size>0.2&&s.center<0.7);
+    if(lm){stars=Math.max(1,starsBy(lm.size,[0.2,0.4,0.7]));ok=true;postcards[place.key]=Math.max(postcards[place.key]||0,stars);
+      try{localStorage.setItem('grenhopp-vykort',JSON.stringify(postcards))}catch(e){}
+      photoMsg={txt:'Vykort från '+place.name+'! '+'★'.repeat(stars),until:t+3};}
+    else photoMsg={txt:'Få med '+place.name+' i bilden!',until:t+3};
+    label=place.name;
+  }else{
+    const m=MISSIONS[mission];stars=m.test(seen);ok=stars>0;label=m.txt;
+    if(ok){pStars[mission]=stars;photoMsg={txt:'★'.repeat(stars)+' '+['','Bra!','Snyggt!','Perfekt!'][stars],until:t+2.5};
+      mission++;if(mission>=MISSIONS.length){pDone=true;pDoneAt=t+7;const tot=totStars();if(tot>photoBest){photoBest=tot;try{localStorage.setItem('grenhopp-photobest',String(tot))}catch(e){}}
+        [0,0.12,0.24,0.36].forEach((d,i)=>tone(440*(1+i*0.25),660*(1+i*0.25),0.25,'triangle',0.15,d));}}
+    else photoMsg={txt:m.miss,until:t+2.5};
+  }
+  // stamp the stars on the picture and keep it in the album
+  if(stars){fz.font='700 44px sans-serif';fz.fillStyle='#ffd43b';fz.strokeStyle='#3b2412';fz.lineWidth=5;fz.strokeText('★'.repeat(stars),14,PHH-16);fz.fillText('★'.repeat(stars),14,PHH-16);}
+  album.push({img:frozenC.toDataURL('image/jpeg',0.82),label,stars,ts:Date.now()});if(album.length>24)album.shift();saveAlbum();updWall();
+  frozenTex.needsUpdate=true;camScreenMat.map=frozenTex;frozenUntil=t+1.6;
+  tone(2400,1800,0.05,'square',0.12);tone(900,300,0.12,'sawtooth',0.06,0.05);if(ok)tone(700,1400,0.2,'triangle',0.1,0.15);
+  const h=camHand();if(mode==='vr')haptic(h,0.8,60);
+}
+let shutterPrev=false,viewTick=0;
+function updCamera(t){
+  const on=camOn();
+  if(mode==='vr'&&on){const h=camHand();if(camModel.parent!==h.g)h.g.add(camModel);}
+  camModel.visible=on&&mode==='vr';$('vf').hidden=!(on&&mode==='desk');
+  if(frozenUntil&&t>frozenUntil){frozenUntil=0;camScreenMat.map=viewRT.texture;}
+  if(!on||mode!=='vr'){shutterPrev=false;return;}
+  const h=camHand();
+  if(!frozenUntil&&(viewTick++&1)===0)renderFrom(viewRT,photoCam);
+  const b=h.src?.gamepad?.buttons,press=!!b&&[0,4,5].some(i=>b[i]?.pressed);
+  if(press&&!shutterPrev)takePhoto();
+  shutterPrev=press;
+}
+// photo wall in the lobby: the six latest pictures
+const wall=new THREE.Group();wall.position.set(-4.6,0,13.8);wall.rotation.y=2.3;forestGroup.add(wall);
+{const back=new THREE.Mesh(new THREE.BoxGeometry(2.1,1.15,0.06),M(0x6b4426));back.position.y=1.45;wall.add(back);
+  for(const s of[-1,1]){const p=new THREE.Mesh(new THREE.CylinderGeometry(0.06,0.08,1.0,8),M(0x6b4426));p.position.set(s*0.9,0.5,-0.05);wall.add(p);}}
+const wallPics=[0,1,2,3,4,5].map(i=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(0.6,0.45),new THREE.MeshBasicMaterial({color:0x3d5a3a}));
+  m.position.set(-0.66+(i%3)*0.66,1.72-(i/3|0)*0.53,0.035);wall.add(m);return m;});
+function updWall(){
+  const last=album.slice(-6).reverse();
+  wallPics.forEach((m,i)=>{const a=last[i];if(!a){m.material.map=null;m.material.color.setHex(0x3d5a3a);m.material.needsUpdate=true;return;}
+    const im=new Image();im.onload=()=>{const tx=new THREE.Texture(im);tx.colorSpace=THREE.SRGBColorSpace;tx.needsUpdate=true;m.material.map?.dispose();m.material.map=tx;m.material.color.setHex(0xffffff);m.material.needsUpdate=true;};im.src=a.img;});
+}
+updWall();
+function startPhoto(){state='photo';mission=0;pStars=[];pDone=false;photoMsg=null;setGold(true);placeBots();resetPortals();}
+// in Fotosafari one pipp is golden, and it runs away when you come close
+const goldMat=new THREE.MeshLambertMaterial({color:0xffc832,emissive:0x6b4a00});
+function setGold(on){const b=bots[0];b.gold=on;b.g.children.forEach(m=>{if(m.geometry===bodyGeo||m.geometry===earGeo){m.userData.mat=m.userData.mat||m.material;m.material=on?goldMat:m.userData.mat;}});}
+// the menu shows the album with download links
+function showAlbum(){
+  const el=$('album');el.hidden=!album.length;const g=$('albumGrid');g.innerHTML='';
+  album.slice().reverse().forEach((a,i)=>{const l=document.createElement('a');l.href=a.img;l.download='grenhopp-'+(album.length-i)+'.jpg';l.title=a.label;
+    const im=document.createElement('img');im.src=a.img;im.alt=a.label;l.appendChild(im);g.appendChild(l);});
 }
 
 /* ---------- collision helper: push point p (radius r) out of ground & boxes ---------- */
@@ -1302,7 +1439,7 @@ function updBots(dt,t){
     if(b.tag>0){b.tag+=dt;const s=Math.max(0,1-b.tag*4);b.g.scale.setScalar(s);b.sh.scale.setScalar(s);if(s===0){b.dead=true;b.g.visible=b.sh.visible=false;}continue;}
     const dx=b.p.x-head.x,dz=b.p.z-head.z,d=Math.hypot(dx,dz);
     let want,sp;
-    if(state==='play'&&d<7){want=Math.atan2(dx,dz)+Math.sin(t*2+b.seed*9)*0.6;sp=fleeSpeed();}
+    if((state==='play'&&d<7)||(b.gold&&state==='photo'&&d<6)){want=Math.atan2(dx,dz)+Math.sin(t*2+b.seed*9)*0.6;sp=fleeSpeed();}
     else{b.wander+=(Math.random()-0.5)*3*dt;want=b.wander;sp=1.2;}
     const da=((want-b.a+Math.PI*3)%(Math.PI*2))-Math.PI;b.a+=da*Math.min(1,dt*5);
     const nx=b.p.x+Math.sin(b.a)*sp*dt,nz=b.p.z+Math.cos(b.a)*sp*dt;
@@ -1332,12 +1469,14 @@ renderer.setAnimationLoop(()=>{
     if(state==='done'&&t>nextAt){state='lobby';placeBots();resetPortals();}
     // game portals only in the lobby; inside a game only the way back is shown
     const inLobby=state==='lobby'||mode==='menu';
-    lobbyPortals.pipp.g.visible=lobbyPortals.maze.g.visible=lobbyPortals.world.g.visible=inLobby;pippExit.g.visible=!inLobby;
+    lobbyPortals.pipp.g.visible=lobbyPortals.maze.g.visible=lobbyPortals.world.g.visible=lobbyPortals.photo.g.visible=inLobby;pippExit.g.visible=!inLobby;
     if(state==='lobby'&&mode!=='menu'){
       if(portalHit(lobbyPortals.pipp))startRound();
       else if(portalHit(lobbyPortals.maze))startMaze();
       else if(portalHit(lobbyPortals.world))travel(lastPlace);
-    }else if((state==='play'||state==='done')&&portalHit(pippExit))enterLobby();
+      else if(portalHit(lobbyPortals.photo))startPhoto();
+    }else if((state==='play'||state==='done'||state==='photo')&&portalHit(pippExit))enterLobby();
+    if(state==='photo'&&pDone&&t>pDoneAt)enterLobby();
   }else if(game==='maze'){
     updMaze(dt,t);
     if(game==='maze'&&portalHit(exitPortal))enterLobby();
@@ -1345,15 +1484,17 @@ renderer.setAnimationLoop(()=>{
     updTravel(t);
     if(mode!=='menu'&&portalHit(worldExit))enterLobby();
   }
-  updBoosts(dt,t);updSlingPicks(dt,t);updSling(dt,t);updStones(dt,t);updPanel(t);updSnakes(dt,t);updBirds(dt,t);
+  updBoosts(dt,t);updSlingPicks(dt,t);updSling(dt,t);updStones(dt,t);updPanel(t);updSnakes(dt,t);updBirds(dt,t);updCamera(t);
   for(let i=parts.length-1;i>=0;i--){const p=parts[i];p.life-=dt;p.v.y-=9.8*dt;p.m.position.addScaledVector(p.v,dt);p.m.rotation.x+=dt*6;
     if(p.life<=0){scene.remove(p.m);parts.splice(i,1);}}
   sign.rotation.y=Math.atan2(head.x-sign.position.x,head.z-sign.position.z);
-  const bs=(hurtMsg&&t<hurtMsg.until?' · '+hurtMsg.txt:'')+(boosting()?' · Boost '+Math.ceil(boostUntil-t)+' s':'')+(pickMsg&&t<pickMsg.until?' · Slangbella! +'+pickMsg.add:ammo>0?' · Stenar: '+ammo:'');
+  const bs=(photoMsg&&t<photoMsg.until?' · '+photoMsg.txt:'')+(hurtMsg&&t<hurtMsg.until?' · '+hurtMsg.txt:'')+(boosting()?' · Boost '+Math.ceil(boostUntil-t)+' s':'')+(pickMsg&&t<pickMsg.until?' · Slangbella! +'+pickMsg.add:ammo>0?' · Stenar: '+ammo:'');
   if(mode==='menu')drawSign('Grenhopp',['Tryck händerna mot marken','och kasta dig framåt!']);
-  else if(game==='world')drawSign(place.name,[place.sub+bs,place.fact]);
+  else if(game==='world')drawSign(place.name,[place.sub+bs,place.fact+' · Vykort: '+Object.keys(postcards).length+' av 10']);
   else if(game==='forest'){
     if(state==='lobby')drawSign('Lobbyn',['Gå in i en portal!'+bs,best?'Pippjakt-rekord: '+fmt(best):'Tryck ner i marken och dra bakåt']);
+    else if(state==='photo')drawSign(pDone?'Fotosafari klar!':'Fotosafari · uppdrag '+(mission+1)+' av '+MISSIONS.length,
+      pDone?['★ '+totStars()+' av '+MISSIONS.length*3+bs,'Rekord: ★ '+photoBest]:[MISSIONS[mission].txt,'★ '+totStars()+bs]);
     else if(state==='play')drawSign('Pippjakt · runda '+level,['Fångade: '+caught+' av '+NBOTS,'Tid: '+fmt(t-tStart)+bs]);
     else drawSign('Klart på '+fmt(tEnd)+'!',['Rekord: '+fmt(best),'Tillbaka till lobbyn …']);
   }else{
@@ -1368,12 +1509,13 @@ renderer.setAnimationLoop(()=>{
 });
 
 /* ---------- UI wiring ---------- */
-function showMenu(){mode='menu';state='menu';setGame('forest');$('ui').hidden=false;$('hud').hidden=$('hint').hidden=$('cross').hidden=true;camera.position.set(0,1.6,0);resetPlayer();
+function showMenu(){showAlbum();mode='menu';state='menu';setGame('forest');$('ui').hidden=false;$('hud').hidden=$('hint').hidden=$('cross').hidden=true;camera.position.set(0,1.6,0);resetPlayer();
   for(const b of bots){b.g.visible=b.sh.visible=!b.dead;}
   if(document.pointerLockElement)document.exitPointerLock();}
 // hook for automated tests only (open the page with #test)
 if(location.hash==='#test')window.__grenhopp={
   move(x,z){rig.position.x=x;rig.position.z=z;vel.set(0,0,0);},
+  photo:()=>({bots:bots.map(b=>b.g.position.toArray().map(v=>+v.toFixed(2))),gold:bots[0].gold,on:camOn(),mission,pStars,pDone,msg:photoMsg&&photoMsg.txt,album:album.length,postcards:Object.keys(postcards)}),snap(){takePhoto();},
   info:()=>({game,state,mState,left,score,lives,level,boost:boosting(),ammo,stones:stones.length,portals:[lobbyPortals.pipp.g.visible,lobbyPortals.maze.g.visible,pippExit.g.visible]}),
   give(n){ammo+=n;},travel(k){travel(k);},place:()=>game==='world'?{key:place.key,R:place.R,spawn:place.spawn,boxes:boxes.length,obbs:obbs.length,caps:caps.length,lathes:lathes.length}:null,
   tp(x,y,z){rig.position.set(x,y,z);vel.set(0,0,0);},rigY:()=>+rig.position.y.toFixed(2),
@@ -1413,6 +1555,7 @@ document.addEventListener('pointerlockchange',()=>{$('hint').hidden=mode!=='desk
 renderer.domElement.addEventListener('mousedown',e=>{
   if(e.button!==0||mode!=='desk'||document.pointerLockElement!==renderer.domElement)return;
   if(panelClick()||travelClick())return; // control station and travel board buttons first
+  if(camOn()){takePhoto();return;}
   if(ammo>0&&playingNow())aiming=true;
 });
 addEventListener('mouseup',e=>{if(e.button===0&&aiming){aiming=false;if(deskShot&&ammo>0)fire(deskShot.o,deskShot.v);deskShot=null;}});
