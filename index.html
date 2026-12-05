@@ -49,6 +49,7 @@ button:disabled{opacity:.55;cursor:default}
   <ol>
     <li>Stå upp. Marken ligger i höjd med dina händer. Tryck ner kontrollerna och dra dem bakåt, så skjuter du dig framåt. Släpp i farten så flyger du iväg!</li>
     <li>Blåa klot med gula ringar är boosters. De gör dig mycket snabbare i 8 sekunder.</li>
+    <li>Hitta en slangbella (5–10 stenar)! Håll ihop händerna, dra ena handen bakåt mot ansiktet och sikta, tryck på avtryckaren eller A/B/X/Y för att skjuta. På datorn: håll in vänster musknapp och släpp.</li>
     <li>Spela stående och ha minst 2 × 2 meter fritt runt dig.</li>
   </ol>
   <p id="rules">Du börjar i skogen, som är lobbyn. Gå in i en portal för att spela:<br>
@@ -548,7 +549,7 @@ const chasers=[0x6a1b9a,0xb71c1c,0x00695c,0x8d4e12].map((c,k)=>{
   mazeGroup.add(g);
   return {g,body,mat,c,k,i:HOME[0],j:HOME[1],ni:HOME[0],nj:HOME[1],prog:0,dir:0,mode:'home',scared:false,releaseAt:Infinity,x:0,z:0};
 });
-function resetChasers(){for(const ch of chasers){ch.mode='home';ch.scared=false;ch.releaseAt=Infinity;ch.i=ch.ni=HOME[0];ch.j=ch.nj=HOME[1];ch.prog=0;}}
+function resetChasers(){for(const ch of chasers){ch.mode='home';ch.scared=false;ch.stunUntil=0;ch.releaseAt=Infinity;ch.i=ch.ni=HOME[0];ch.j=ch.nj=HOME[1];ch.prog=0;}}
 function playerCell(){const f=v=>Math.max(0,Math.min(MN-1,Math.floor((v+MH)/CELL)));return [f(head.x),f(head.z)];}
 function chooseNext(ch){
   let opts=[0,1,2,3].filter(d=>openDir(ch.i,ch.j,d)),d=opts[0];
@@ -584,7 +585,9 @@ function moveChaser(ch,dt,t){
 }
 function chaserLook(ch,t){
   ch.body.visible=ch.mode!=='eaten';
-  if(ch.scared){const blink=frightUntil-t<2&&Math.floor(t*6)%2;ch.mat.color.setHex(blink?0xffffff:0x9ec5ff);}else ch.mat.color.setHex(ch.c);
+  if(ch.scared){const blink=frightUntil-t<2&&Math.floor(t*6)%2;ch.mat.color.setHex(blink?0xffffff:0x9ec5ff);}
+  else if(t<ch.stunUntil){ch.mat.color.setHex(0x9a9a9a);ch.body.rotation.y+=0.3;}
+  else ch.mat.color.setHex(ch.c);
   ch.g.position.set(ch.x,0.7+Math.sin(t*4+ch.k)*0.08,ch.z);
   if(ch.mode!=='home')ch.g.rotation.y=Math.atan2(DI[ch.dir],DJ[ch.dir]);
   ch.body.rotation.x+=0.02;
@@ -618,6 +621,7 @@ function updMaze(dt,t){
     }
     if(t>=frightUntil)for(const ch of chasers)ch.scared=false;
     for(const ch of chasers){
+      if(t<ch.stunUntil)continue; // hit by a stone: frozen and harmless for a moment
       moveChaser(ch,dt,t);
       if(ch.mode!=='chase'||!nearPlayer(ch.x,0.7,ch.z,mode==='vr'?0.75:1.0,0.45))continue;
       if(ch.scared){
@@ -649,7 +653,7 @@ function boostSpot(){
   return [x,0.75,z];
 }
 function updBoosts(dt,t){
-  const n=game==='forest'?3:2,playing=mode!=='menu'&&(game==='forest'?state!=='menu':mState==='play'||mState==='ready');
+  const n=game==='forest'?3:2,playing=playingNow();
   boosts.forEach((b,k)=>{
     if(k>=n||mode==='menu'){b.g.visible=false;return;}
     if(!b.active){if(playing&&t>b.respawnAt){b.base=boostSpot();b.active=true;b.g.visible=true;}return;}
@@ -661,6 +665,125 @@ function updBoosts(dt,t){
   });
   handMat.emissive.setHex(boosting()?0x2299ff:0x000000);
 }
+const playingNow=()=>mode!=='menu'&&(game==='forest'?state!=='menu':mState==='play'||mState==='ready');
+
+/* ---------- slingshot ---------- */
+// Hold the hands together to load, pull one hand back towards your face to aim (a dotted arc and a ring
+// show where the stone lands), press trigger or A/B/X/Y to shoot.
+const woodMat=M(0x8a5a33);
+function makeSlingModel(s){
+  const g=new THREE.Group();
+  const stick=(r,l,x,y,rz)=>{const m=new THREE.Mesh(new THREE.CylinderGeometry(r,r,l,6),woodMat);m.position.set(x,y,0);m.rotation.z=rz;g.add(m);};
+  stick(0.018,0.12,0,-0.06,0);stick(0.015,0.1,-0.03,0.04,0.5);stick(0.015,0.1,0.03,0.04,-0.5);
+  g.scale.setScalar(s);return g;
+}
+const bowModel=makeSlingModel(1);bowModel.visible=false;scene.add(bowModel);
+const idleSling=makeSlingModel(0.8);idleSling.position.set(0,-0.04,0.06);idleSling.visible=false;hands[0].g.add(idleSling);
+const bandPos=new Float32Array(12),bandGeo=new THREE.BufferGeometry();bandGeo.setAttribute('position',new THREE.BufferAttribute(bandPos,3));
+const bands=new THREE.LineSegments(bandGeo,new THREE.LineBasicMaterial({color:0x5a3b22}));bands.frustumCulled=false;bands.visible=false;scene.add(bands);
+const AIMN=48,aimPos=new Float32Array(AIMN*3),aimGeo=new THREE.BufferGeometry();aimGeo.setAttribute('position',new THREE.BufferAttribute(aimPos,3));
+const aimPts=new THREE.Points(aimGeo,new THREE.PointsMaterial({color:0xffffff,size:0.06,transparent:true,opacity:0.85,depthWrite:false}));aimPts.frustumCulled=false;aimPts.visible=false;scene.add(aimPts);
+const marker=new THREE.Mesh(new THREE.RingGeometry(0.14,0.22,24),new THREE.MeshBasicMaterial({color:0xffd43b,side:THREE.DoubleSide,depthWrite:false}));marker.visible=false;scene.add(marker);
+let ammo=0,loaded=false,aiming=false,deskShot=null,pickMsg=null;const btnPrev=[false,false];
+// draw the flight path the stone will take, and a ring where it hits something
+function showAim(o,v){
+  const p=o.clone(),w=v.clone();let n=0,hit=null;
+  while(n<AIMN&&!hit){
+    for(let k=0;k<2&&!hit;k++){w.y-=GRAV*0.02;p.addScaledVector(w,0.02);const c=pushOut(p,0.04);if(c.lengthSq()>0)hit={p:p.clone().add(c),n:c.normalize()};}
+    if(!hit){aimPos[n*3]=p.x;aimPos[n*3+1]=p.y;aimPos[n*3+2]=p.z;n++;}
+  }
+  aimGeo.setDrawRange(0,n);aimGeo.attributes.position.needsUpdate=true;aimPts.visible=true;
+  marker.visible=!!hit;
+  if(hit){marker.position.copy(hit.p).addScaledVector(hit.n,0.02);marker.lookAt(marker.position.clone().add(hit.n));}
+}
+function placeSling(bow,dir,draw){
+  bowModel.visible=bands.visible=true;bowModel.position.copy(bow);bowModel.lookAt(bow.clone().add(dir));bowModel.updateMatrixWorld();
+  const l=bowModel.localToWorld(new V(-0.055,0.085,0)),r=bowModel.localToWorld(new V(0.055,0.085,0));
+  bandPos.set([l.x,l.y,l.z,draw.x,draw.y,draw.z,r.x,r.y,r.z,draw.x,draw.y,draw.z]);bandGeo.attributes.position.needsUpdate=true;
+}
+const anyBtn=h=>{const b=h.src?.gamepad?.buttons;return !!b&&[0,4,5].some(i=>b[i]?.pressed);}; // trigger, A/X, B/Y
+function updSling(dt,t){
+  aimPts.visible=marker.visible=bowModel.visible=bands.visible=false;
+  idleSling.visible=mode==='vr'&&ammo>0&&!loaded;
+  if(mode==='vr'){
+    const press=hands.map(anyBtn),edge=press.map((p,i)=>p&&!btnPrev[i]);btnPrev[0]=press[0];btnPrev[1]=press[1];
+    const [h0,h1]=hands;
+    if(!h0.src||!h1.src||ammo<=0||!playingNow()){loaded=false;return;}
+    const a=h0.g.getWorldPosition(new V()),b=h1.g.getWorldPosition(new V());
+    if(!loaded){
+      if(a.distanceTo(b)<0.15&&!h0.touch&&!h1.touch){loaded=true;tone(500,700,0.06,'square',0.08);haptic(h0,0.3,30);haptic(h1,0.3,30);}
+      return;
+    }
+    if(a.distanceTo(b)>1.2){loaded=false;return;} // hands far apart: put it away
+    // the hand closest to the face is pulling the band, the other one holds the slingshot
+    const drawI=a.distanceTo(head)<b.distanceTo(head)?0:1,draw=drawI?b:a,bow=drawI?a:b;
+    const dir=bow.clone().sub(draw),len=dir.length();dir.normalize();
+    const power=Math.max(0,Math.min(1,(len-0.06)/0.5));
+    placeSling(bow,dir,draw);
+    if(power>0.03){
+      const v=dir.multiplyScalar(7+21*power);showAim(bow,v);
+      if(edge[0]||edge[1]){fire(bow,v);loaded=false;haptic(hands[drawI],0.9,60);}
+    }
+  }else if(mode==='desk'&&aiming&&ammo>0){
+    const dir=new V(0,0,-1).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()));
+    camera.getWorldPosition(tmp);
+    deskShot={o:tmp.clone().addScaledVector(dir,0.4).add(new V(0,-0.15,0)),v:dir.multiplyScalar(18).add(new V(0,2,0))};
+    showAim(deskShot.o,deskShot.v);
+  }
+}
+const stones=[],stoneGeo=new THREE.DodecahedronGeometry(0.06,0);
+function fire(o,v){
+  ammo--;const m=new THREE.Mesh(stoneGeo,M(0x8f979c));m.position.copy(o);scene.add(m);
+  stones.push({m,v:v.clone(),life:4});tone(700,200,0.15,'triangle',0.12);
+}
+function clearStones(){for(const s of stones)scene.remove(s.m);stones.length=0;}
+function updStones(dt,t){
+  for(let i=stones.length-1;i>=0;i--){
+    const s=stones[i],p=s.m.position;let done=(s.life-=dt)<=0;
+    for(let k=0;k<3&&!done;k++){ // small sub-steps so fast stones don't pass through thin branches
+      s.v.y-=GRAV*dt/3;p.addScaledVector(s.v,dt/3);
+      if(pushOut(p,0.05).lengthSq()>0){done=true;poof(p,0x8f979c);tone(160,90,0.08,'square',0.06);break;}
+      if(game==='forest')for(const b of bots){
+        if(b.dead||b.tag>0||b.g.position.distanceTo(p)>0.5)continue;
+        done=true;if(state==='play')tagBot(b);else{poof(b.g.position,b.c);tone(900,1300,0.1,'sine',0.1);}break;
+      }
+      else for(const ch of chasers){
+        if(ch.mode!=='chase'||ch.g.position.distanceTo(p)>0.55)continue;
+        done=true;
+        if(ch.scared){ch.scared=false;ch.mode='eaten';score+=200;poof(ch.g.position,ch.c);tone(300,1200,0.3,'sawtooth',0.12);}
+        else{ch.stunUntil=t+3;poof(ch.g.position,0xffffff);tone(400,150,0.2,'square',0.1);}
+        break;
+      }
+    }
+    s.m.rotation.x+=dt*10;
+    if(done){scene.remove(s.m);stones.splice(i,1);}
+  }
+}
+// slingshots lying around to pick up, each gives 5–10 stones
+const slingPicks=[0,1].map(()=>{
+  const g=new THREE.Group();g.add(makeSlingModel(2.4));
+  g.add(new THREE.Mesh(new THREE.TorusGeometry(0.32,0.025,6,24),new THREE.MeshBasicMaterial({color:0xff9f1c})));
+  g.visible=false;scene.add(g);return {g,active:false,respawnAt:0,base:[0,0,0]};
+});
+function updSlingPicks(dt,t){
+  const n=game==='forest'?2:1,playing=playingNow();
+  slingPicks.forEach((p,k)=>{
+    if(k>=n||mode==='menu'){p.g.visible=false;return;}
+    if(!p.active){if(playing&&t>p.respawnAt){p.base=boostSpot();p.active=true;p.g.visible=true;}return;}
+    p.g.position.set(p.base[0],p.base[1]+0.1+Math.sin(t*2+k*2)*0.1,p.base[2]);p.g.rotation.y+=dt*1.5;
+    if(playing&&nearPlayer(p.g.position.x,p.g.position.y,p.g.position.z,0.8,0.4)){
+      const add=5+(Math.random()*6|0);ammo=Math.min(20,ammo+add);pickMsg={add,until:t+3};
+      p.active=false;p.g.visible=false;p.respawnAt=t+25;
+      tone(400,800,0.12,'triangle',0.12);tone(600,1200,0.12,'triangle',0.12,0.1);
+    }
+  });
+}
+// pick-ups belong to one world: clear them when switching between the forest and the maze
+function resetPickups(){
+  for(const b of [...boosts,...slingPicks]){b.active=false;b.g.visible=false;b.respawnAt=clock.elapsedTime+2;}
+  clearStones();loaded=false;aiming=false;
+}
+
 // is the player's head (horizontally) or a hand close to this point?
 function nearPlayer(x,y,z,rHead,rHand){
   if(Math.hypot(head.x-x,head.z-z)<rHead&&Math.abs(head.y-y)<1.3)return true;
@@ -668,6 +791,7 @@ function nearPlayer(x,y,z,rHead,rHand){
   return false;
 }
 function setGame(g){
+  if(g!==game)resetPickups();
   game=g;const f=g==='forest';
   forestGroup.visible=f;mazeGroup.visible=!f;
   if(!f)for(const b of bots)b.g.visible=b.sh.visible=false;
@@ -721,7 +845,8 @@ function portalHit(p){
   p.armed=false;p.prevZ=undefined;tone(200,1600,0.6,'sine',0.15);for(const h of hands)haptic(h,0.8,200);
   return true;
 }
-function resetPortals(){for(const p of [...Object.values(lobbyPortals),exitPortal]){p.armed=false;p.prevZ=undefined;}}
+const pippExit=makePortal('Till lobbyn',0x80ed99,0x22577a,forestGroup,0,7.5,0);pippExit.g.visible=false;
+function resetPortals(){for(const p of [...Object.values(lobbyPortals),exitPortal,pippExit]){p.armed=false;p.prevZ=undefined;}}
 function enterLobby(){setGame('forest');state='lobby';placeBots();resetPlayer();resetPortals();}
 
 /* ---------- collision helper: push point p (radius r) out of ground & boxes ---------- */
@@ -764,7 +889,7 @@ function resetPlayer(){
 function startRound(){level++;caught=0;placeBots();tStart=clock.elapsedTime;state='play';}
 function newGame(){
   boostUntil=0;for(const b of boosts){b.active=false;b.g.visible=false;b.respawnAt=clock.elapsedTime+3;}
-  level=0;enterLobby();
+  ammo=0;pickMsg=null;resetPickups();level=0;enterLobby();
 }
 function startMaze(){state='maze';mlevel=0;score=0;lives=3;nextMaze();resetPortals();}
 function tagBot(b){
@@ -878,22 +1003,25 @@ renderer.setAnimationLoop(()=>{
   if(game==='forest'){
     updBots(dt,t);
     if(state==='done'&&t>nextAt){state='lobby';placeBots();resetPortals();}
+    // game portals only in the lobby; inside a game only the way back is shown
+    const inLobby=state==='lobby'||mode==='menu';
+    lobbyPortals.pipp.g.visible=lobbyPortals.maze.g.visible=inLobby;pippExit.g.visible=!inLobby;
     if(state==='lobby'&&mode!=='menu'){
       if(portalHit(lobbyPortals.pipp))startRound();
       else if(portalHit(lobbyPortals.maze))startMaze();
-    }
+    }else if((state==='play'||state==='done')&&portalHit(pippExit))enterLobby();
   }else{
     updMaze(dt,t);
     if(game==='maze'&&portalHit(exitPortal))enterLobby();
   }
-  updBoosts(dt,t);
+  updBoosts(dt,t);updSlingPicks(dt,t);updSling(dt,t);updStones(dt,t);
   for(let i=parts.length-1;i>=0;i--){const p=parts[i];p.life-=dt;p.v.y-=9.8*dt;p.m.position.addScaledVector(p.v,dt);p.m.rotation.x+=dt*6;
     if(p.life<=0){scene.remove(p.m);parts.splice(i,1);}}
   sign.rotation.y=Math.atan2(head.x-sign.position.x,head.z-sign.position.z);
-  const bs=boosting()?' · Boost '+Math.ceil(boostUntil-t)+' s':'';
+  const bs=(boosting()?' · Boost '+Math.ceil(boostUntil-t)+' s':'')+(pickMsg&&t<pickMsg.until?' · Slangbella! +'+pickMsg.add:ammo>0?' · Stenar: '+ammo:'');
   if(mode==='menu')drawSign('Grenhopp',['Tryck händerna mot marken','och kasta dig framåt!']);
   else if(game==='forest'){
-    if(state==='lobby')drawSign('Lobbyn',['Gå in i en portal!',best?'Pippjakt-rekord: '+fmt(best):'Tryck ner i marken och dra bakåt']);
+    if(state==='lobby')drawSign('Lobbyn',['Gå in i en portal!'+bs,best?'Pippjakt-rekord: '+fmt(best):'Tryck ner i marken och dra bakåt']);
     else if(state==='play')drawSign('Pippjakt · runda '+level,['Fångade: '+caught+' av '+NBOTS,'Tid: '+fmt(t-tStart)+bs]);
     else drawSign('Klart på '+fmt(tEnd)+'!',['Rekord: '+fmt(best),'Tillbaka till lobbyn …']);
   }else{
@@ -914,7 +1042,10 @@ function showMenu(){mode='menu';state='menu';setGame('forest');$('ui').hidden=fa
 // hook for automated tests only (open the page with #test)
 if(location.hash==='#test')window.__grenhopp={
   move(x,z){rig.position.x=x;rig.position.z=z;vel.set(0,0,0);},
-  info:()=>({game,state,mState,left,score,lives,level,boost:boosting()})
+  info:()=>({game,state,mState,left,score,lives,level,boost:boosting(),ammo,stones:stones.length,portals:[lobbyPortals.pipp.g.visible,lobbyPortals.maze.g.visible,pippExit.g.visible]}),
+  give(n){ammo+=n;},
+  shoot(){camera.getWorldPosition(tmp);const d=new V(0,0,-1).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()));fire(tmp.clone().addScaledVector(d,0.4),d.multiplyScalar(18));},
+  aim(on){aiming=on;}
 };
 $('note').textContent='';
 if(navigator.xr){
@@ -940,6 +1071,9 @@ $('desk').addEventListener('click',()=>{
 $('back').addEventListener('click',showMenu);
 renderer.domElement.addEventListener('click',()=>{if(mode==='desk'){try{const r=renderer.domElement.requestPointerLock();r?.catch?.(()=>{})}catch(e){}}});
 document.addEventListener('pointerlockchange',()=>{$('hint').hidden=mode!=='desk'||!!document.pointerLockElement;});
+// desktop slingshot: hold the left mouse button to aim, let go to shoot
+renderer.domElement.addEventListener('mousedown',e=>{if(e.button===0&&mode==='desk'&&document.pointerLockElement===renderer.domElement&&ammo>0&&playingNow())aiming=true;});
+addEventListener('mouseup',e=>{if(e.button===0&&aiming){aiming=false;if(deskShot&&ammo>0)fire(deskShot.o,deskShot.v);deskShot=null;}});
 addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement){yaw-=e.movementX*0.0025;pitch=Math.max(-1.4,Math.min(1.4,pitch-e.movementY*0.0025));}});
 addEventListener('keydown',e=>{keys[e.code]=true;if(mode==='desk'&&e.code==='Space')e.preventDefault();});
 addEventListener('keyup',e=>{keys[e.code]=false;});

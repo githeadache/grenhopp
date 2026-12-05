@@ -5,6 +5,8 @@ Du rör dig bara med armarna. Skogen är en lobby med portaler till spelen:
 - **Häcklabyrinten** – plocka alla glödbär, undvik taggisarna, ät körsbär för att jaga dem.
 
 Boosters (blåa klot med gula ringar) ger 8 sekunders fart.
+Slangbellor (5–10 stenar): håll ihop händerna, dra ena handen bakåt och sikta, tryck avtryckaren eller A/B/X/Y.
+Inne i ett spel syns bara portalen tillbaka till lobbyn.
 Allt ligger i `index.html` (three.js laddas från CDN). Kostnad: 0 kr.
 
 ## Spela på Quest 2 – alternativ A: GitHub Pages (enklast, ingen kabel)
