@@ -42,6 +42,7 @@ button:disabled{opacity:.55;cursor:default}
   <h1>Grenhopp</h1>
   <p class="lead">Ett jaktspel för Quest där du bara har armar. Tryck händerna mot marken, stammarna och plankorna och kasta dig framåt.</p>
   <ol>
+    <li>Stå upp. Marken ligger i höjd med dina händer. Tryck ner kontrollerna mot marken och dra dem bakåt, så skjuter du dig framåt. Släpp i farten så flyger du iväg!</li>
     <li>Fånga alla fem pippar genom att nudda dem med händerna.</li>
     <li>För varje runda springer de lite fortare. Slå ditt rekord!</li>
     <li>Spela stående och ha minst 2 × 2 meter fritt runt dig.</li>
@@ -62,7 +63,7 @@ import * as THREE from 'three';
 {
 const $=id=>document.getElementById(id);
 const V=THREE.Vector3;
-const ARENA=24, GRAV=9.8, MAXV=8, HR=0.07, NBOTS=5;
+const ARENA=24, GRAV=9.8, MAXV=8, HR=0.07, NBOTS=5, LEG=0.9;
 
 /* ---------- renderer & scene ---------- */
 const renderer=new THREE.WebGLRenderer({antialias:true});
@@ -251,7 +252,8 @@ function physics(dt){
   camera.getWorldPosition(head);
   const hc=pushOut(head,0.22);
   if(hc.lengthSq()>0){rig.position.add(hc);const n=hc.clone().normalize(),d=vel.dot(n);if(d<0)vel.addScaledVector(n,-d);}
-  const fc=pushOut(new V(head.x,rig.position.y,head.z),0.01);
+  // short legs: the virtual ground sits LEG below the eyes, so it is at arm's reach when standing
+  const fc=pushOut(new V(head.x,head.y-LEG,head.z),0.01);
   grounded=fc.y>0;rig.position.add(fc);
   if(fc.lengthSq()>0){const n=fc.clone().normalize(),d=vel.dot(n);if(d<0)vel.addScaledVector(n,-d);}
   if(mode==='desk'){
@@ -301,6 +303,7 @@ renderer.setAnimationLoop(()=>{
   if(state==='done'&&t>nextAt)startRound();
   camera.getWorldPosition(head);sign.rotation.y=Math.atan2(head.x-sign.position.x,head.z-sign.position.z);
   if(state==='menu')drawSign('Grenhopp',['Tryck händerna mot marken','och kasta dig framåt!']);
+  else if(state==='play'&&level===1&&t-tStart<12)drawSign('Gå på händerna!',['Tryck ner i marken','och dra bakåt']);
   else if(state==='play')drawSign('Runda '+level,['Fångade: '+caught+' av '+NBOTS,'Tid: '+fmt(t-tStart)]);
   else drawSign('Klart på '+fmt(tEnd)+'!',['Rekord: '+fmt(best),'Nästa runda om '+Math.ceil(nextAt-t)+' …']);
   renderer.render(scene,camera);
