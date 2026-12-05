@@ -698,25 +698,31 @@ function makePortal(label,c1,c2,parentGroup,x,z,rotY){
   const lt=new THREE.CanvasTexture(lc);lt.colorSpace=THREE.SRGBColorSpace;drawLabel();document.fonts?.ready.then(drawLabel);
   const tag=new THREE.Mesh(new THREE.PlaneGeometry(2,0.5),new THREE.MeshBasicMaterial({map:lt,transparent:true,side:THREE.DoubleSide}));tag.position.y=1.65;g.add(tag);
   g.position.set(x,1.1,z);g.rotation.y=rotY;parentGroup.add(g);
-  return {g,x,z,armed:false};
+  return {g,x,z,rot:rotY,armed:false,prevZ:undefined};
 }
 const lobbyPortals={
   pipp:makePortal('Pippjakt',0xffb703,0xfb5607,forestGroup,PORTALS[0].x,PORTALS[0].z,0),
   maze:makePortal('Häcklabyrinten',0x3a86ff,0x8338ec,forestGroup,PORTALS[1].x,PORTALS[1].z,0)
 };
 const exitPortal=makePortal('Till lobbyn',0x80ed99,0x22577a,mazeGroup,cx(START[0]),(START[1]+1-MN/2)*CELL-HEDGE_T/2-0.15,0);
-// a portal fires when the head goes through it. It is armed only once the player has stepped away from it,
-// so you don't fall straight back in where you appear.
+// A portal fires when the head passes through its disc anywhere inside the ring, at any speed
+// (we compare which side of the portal the head was on last frame and this frame).
+// It also fires when the head is right inside the disc, but only once the player has first been
+// more than 2.5 m away, so you don't fall straight back in where you appear.
 function portalHit(p){
-  const d=Math.hypot(head.x-p.x,head.z-p.z);
-  if(d>2.5)p.armed=true;
-  if(p.armed&&d<0.8&&head.y<3){p.armed=false;tone(200,1600,0.6,'sine',0.15);for(const h of hands)haptic(h,0.8,200);return true;}
-  return false;
+  const dx=head.x-p.x,dz=head.z-p.z,dy=head.y-1.1,c=Math.cos(p.rot),s=Math.sin(p.rot);
+  const lx=c*dx-s*dz,lz=s*dx+c*dz; // head position in the portal's own frame (disc is the plane lz=0)
+  const inRing=Math.abs(lx)<1.25&&Math.abs(dy)<1.4;
+  let hit=p.prevZ!==undefined&&inRing&&Math.sign(lz)!==Math.sign(p.prevZ)&&Math.abs(lz-p.prevZ)<1.5;
+  p.prevZ=lz;
+  if(Math.hypot(lx,lz)>2.5)p.armed=true;
+  if(p.armed&&inRing&&Math.abs(lz)<0.6)hit=true;
+  if(!hit)return false;
+  p.armed=false;p.prevZ=undefined;tone(200,1600,0.6,'sine',0.15);for(const h of hands)haptic(h,0.8,200);
+  return true;
 }
-function enterLobby(){
-  setGame('forest');state='lobby';placeBots();resetPlayer();
-  for(const p of Object.values(lobbyPortals))p.armed=false;
-}
+function resetPortals(){for(const p of [...Object.values(lobbyPortals),exitPortal]){p.armed=false;p.prevZ=undefined;}}
+function enterLobby(){setGame('forest');state='lobby';placeBots();resetPlayer();resetPortals();}
 
 /* ---------- collision helper: push point p (radius r) out of ground & boxes ---------- */
 const _ab=new V(),_d=new V();
@@ -753,14 +759,14 @@ function resetPlayer(){
   const [sx,sz]=game==='maze'?[cx(START[0]),cx(START[1])]:[0,10];
   // place the rig so the player's head (not the middle of the play space) lands on the start point
   rig.position.set(sx-camera.position.x*(mode==='vr'),0,sz-camera.position.z*(mode==='vr'));
-  vel.set(0,0,0);hist.length=0;for(const h of hands)h.touch=false;
+  vel.set(0,0,0);hist.length=0;for(const h of hands)h.touch=false;resetPortals();
 }
 function startRound(){level++;caught=0;placeBots();tStart=clock.elapsedTime;state='play';}
 function newGame(){
   boostUntil=0;for(const b of boosts){b.active=false;b.g.visible=false;b.respawnAt=clock.elapsedTime+3;}
   level=0;enterLobby();
 }
-function startMaze(){state='maze';mlevel=0;score=0;lives=3;nextMaze();exitPortal.armed=false;}
+function startMaze(){state='maze';mlevel=0;score=0;lives=3;nextMaze();resetPortals();}
 function tagBot(b){
   b.tag=0.001;caught++;poof(b.g.position,b.c);
   tone(520,900,0.12,'square',0.12);tone(780,1400,0.18,'triangle',0.15,0.08);
@@ -871,7 +877,7 @@ renderer.setAnimationLoop(()=>{
   portalTime.value=t;
   if(game==='forest'){
     updBots(dt,t);
-    if(state==='done'&&t>nextAt){state='lobby';placeBots();}
+    if(state==='done'&&t>nextAt){state='lobby';placeBots();resetPortals();}
     if(state==='lobby'&&mode!=='menu'){
       if(portalHit(lobbyPortals.pipp))startRound();
       else if(portalHit(lobbyPortals.maze))startMaze();
