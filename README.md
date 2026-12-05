@@ -1,0 +1,31 @@
+# Grenhopp – testspel för Quest 2 (WebXR)
+
+Ett jaktspel där du bara rör dig med armarna. Fånga fem "pippar" så fort du kan.
+Allt ligger i `index.html` (three.js laddas från CDN). Kostnad: 0 kr.
+
+## Spela på Quest 2 – alternativ A: GitHub Pages (enklast, ingen kabel)
+1. Skapa ett gratis konto på github.com och ett publikt repo, t.ex. `grenhopp`.
+2. Ladda upp `index.html` (Add file → Upload files).
+3. Settings → Pages → Branch: `main` → Save.
+4. Öppna `https://<ditt-användarnamn>.github.io/grenhopp/` i webbläsaren i Quest och tryck **Starta i VR**.
+
+## Alternativ B: från datorn med USB-kabel
+Kräver utvecklarläge på headsetet och `adb` (Android platform-tools, gratis).
+```
+cd grenhopp
+python -m http.server 8000        # eller: npx serve -l 8000
+adb reverse tcp:8000 tcp:8000
+```
+Öppna sedan `http://localhost:8000` i Quest-webbläsaren.
+(WebXR kräver https eller localhost, därför används `adb reverse`.)
+
+## Testa på datorn
+Öppna sidan i Chrome/Edge → **Testa på datorn**. WASD går, musen tittar, mellanslag hoppar.
+
+## Hur armrörelsen fungerar
+Varje bildruta kollas om en hand är inne i marken/en låda. I så fall flyttas *kroppen*
+i stället för handen (`physics()` i `index.html`). Hastigheten från de senaste
+bildrutorna sparas, så när du släpper flyger du iväg.
+
+Bra att skruva på: `MAXV` (maxfart), `GRAV`, multiplikatorn `1.15` (kast-styrka),
+`fleeSpeed()` (hur snabba pipparna är).
