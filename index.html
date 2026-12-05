@@ -14,6 +14,7 @@
    LAYOUT: helskärmsscen, en kort menypanel nere till vänster, staplad på mobil */
 :root{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html,body{margin:0;height:100%;overflow:hidden;background:#8fd3ff;font:17px/1.55 "Nunito",system-ui,sans-serif}
 canvas{position:fixed;inset:0;display:block;width:100%;height:100%}
 #ui{position:fixed;inset:0;display:flex;align-items:flex-end;padding:max(4vw,16px);pointer-events:none}
@@ -29,6 +30,10 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
 button:disabled{opacity:.55;cursor:default}
 .ghost{background:transparent;color:#eef8e4;box-shadow:inset 0 0 0 2px #eef8e4}
 .small{font-size:14px;opacity:.85;margin:14px 0 0}
+.pick{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.tab{background:transparent;color:#eef8e4;box-shadow:inset 0 0 0 2px rgba(238,248,228,.45)}
+.tab[aria-pressed=true]{background:#eef8e4;color:#16402a;box-shadow:none}
+#rules{margin:0 0 16px;min-height:3.1em}
 #hud{position:fixed;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;pointer-events:none}
 #hudt{background:#16402a;color:#eef8e4;font:700 18px "Baloo 2",system-ui;padding:8px 16px;border-radius:12px}
 #back{pointer-events:auto;min-height:44px}
@@ -40,13 +45,15 @@ button:disabled{opacity:.55;cursor:default}
 <body>
 <div id="ui"><div class="card">
   <h1>Grenhopp</h1>
-  <p class="lead">Ett jaktspel för Quest där du bara har armar. Tryck händerna mot marken, stammarna och plankorna och kasta dig framåt.</p>
+  <p class="lead">Ett VR-spel för Quest där du bara har armar. Tryck händerna mot marken, stammar och stenar och kasta dig framåt.</p>
   <ol>
-    <li>Stå upp. Marken ligger i höjd med dina händer. Tryck ner kontrollerna mot marken och dra dem bakåt, så skjuter du dig framåt. Släpp i farten så flyger du iväg!</li>
-    <li>Fånga alla fem pippar genom att nudda dem med händerna.</li>
-    <li>För varje runda springer de lite fortare. Slå ditt rekord!</li>
+    <li>Stå upp. Marken ligger i höjd med dina händer. Tryck ner kontrollerna och dra dem bakåt, så skjuter du dig framåt. Släpp i farten så flyger du iväg!</li>
+    <li>Blåa klot med gula ringar är boosters. De gör dig mycket snabbare i 8 sekunder.</li>
     <li>Spela stående och ha minst 2 × 2 meter fritt runt dig.</li>
   </ol>
+  <p id="rules">Du börjar i skogen, som är lobbyn. Gå in i en portal för att spela:<br>
+    <b>Pippjakt:</b> fånga alla fem pippar genom att nudda dem.<br>
+    <b>Häcklabyrinten:</b> plocka alla glödbär och akta dig för taggisarna. Ät ett körsbär, så kan du jaga dem en stund!</p>
   <div class="btns">
     <button id="vr" disabled>Söker VR …</button>
     <button id="desk" class="ghost">Testa på datorn</button>
@@ -124,11 +131,12 @@ camera.rotation.order='YXZ';camera.position.y=1.6;rig.add(camera);
 
 const mats={};
 const M=c=>mats[c]||(mats[c]=new THREE.MeshLambertMaterial({color:c,flatShading:true}));
-const boxes=[],caps=[],obst=[];let solid=true;
+// active colliders: swapped between the forest and the maze
+let boxes=[],caps=[],obst=[],solid=true,parent=scene,lastSlip=false;
 // capsule collider (a segment with a radius) with a bounding box for a quick reject
 function cap(a,b,r){return{a:a.clone(),b:b.clone(),r,min:a.clone().min(b).subScalar(r+0.3),max:a.clone().max(b).addScalar(r+0.3)};}
 function box(x,y,z,w,h,d,c,col=true){
-  const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),M(c));m.position.set(x,y,z);scene.add(m);
+  const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),M(c));m.position.set(x,y,z);parent.add(m);
   if(col)boxes.push(new THREE.Box3(new V(x-w/2,y-h/2,z-d/2),new V(x+w/2,y+h/2,z+d/2)));
   return m;
 }
@@ -140,6 +148,7 @@ const hillGeo=new THREE.ConeGeometry(10,9,7);
 for(let i=0;i<18;i++){const a=i/18*6.28,r=48+Math.random()*12,h=new THREE.Mesh(hillGeo,M(i%2?0x4f9a3a:0x5fae45));
   h.position.set(Math.cos(a)*r,3,Math.sin(a)*r);h.scale.set(1,0.6+Math.random()*0.8,1);scene.add(h);}
 
+const forestGroup=new THREE.Group();scene.add(forestGroup);parent=forestGroup;
 // centre climbing tower + sign pole
 box(0,1,0,4,2,4,0xa0744a);box(1,2.75,-0.5,2.2,1.5,2.2,0x8a5f38);box(-0.6,4.25,0.4,1.6,1.5,1.6,0xa0744a);
 box(-0.6,5.6,0.4,0.2,1.2,0.2,0x6b4426);
@@ -240,11 +249,15 @@ function rock(x,z,s,collide=true,detail=2){
   }
 }
 
+// keep the start point and the two lobby portals free of trees and rocks
+const PORTALS=[{x:-3.5,z:6.5,key:'pipp'},{x:3.5,z:6.5,key:'maze'}];
+const RESERVED=[[0,10],...PORTALS.map(p=>[p.x,p.z])];
+const reserved=(x,z,r)=>RESERVED.some(p=>Math.hypot(p[0]-x,p[1]-z)<r);
 // forest inside the arena: spread out, keep the middle and the spawn point free
 const placed=[];
 for(let n=0;n<400&&placed.length<16;n++){
   const a=R(0,6.28),r=R(5,ARENA-2),x=Math.cos(a)*r,z=Math.sin(a)*r;
-  if(Math.hypot(x,z-10)<4||placed.some(p=>Math.hypot(p[0]-x,p[1]-z)<5.5))continue;
+  if(reserved(x,z,4)||placed.some(p=>Math.hypot(p[0]-x,p[1]-z)<5.5))continue;
   placed.push([x,z]);tree(x,z,true);
 }
 // forest edge outside the arena (scenery only)
@@ -253,19 +266,19 @@ for(let i=0;i<34;i++){const a=i/34*6.28+R(-.08,.08),r=R(ARENA+4,ARENA+14);tree(M
 solid=true;
 // fallen logs, stumps and rocks to climb on
 for(let i=0;i<5;i++){
-  let x,z,n=0;do{const a=R(0,6.28),r=R(5,ARENA-3);x=Math.cos(a)*r;z=Math.sin(a)*r;n++;}while(n<50&&(Math.hypot(x,z-10)<4||obst.some(o=>Math.hypot(o.x-x,o.z-z)<o.r+2)));
+  let x,z,n=0;do{const a=R(0,6.28),r=R(5,ARENA-3);x=Math.cos(a)*r;z=Math.sin(a)*r;n++;}while(n<50&&(reserved(x,z,4)||obst.some(o=>Math.hypot(o.x-x,o.z-z)<o.r+2)));
   const a=R(0,3.14),L=R(3,5),rr=R(0.28,0.4),dx=Math.cos(a)*L/2,dz=Math.sin(a)*L/2;
   limb(new V(x-dx,rr*0.8,z-dz),new V(x+dx,rr*0.8,z+dz),rr,rr*0.85);
   for(let k=-1;k<=1;k++){obst.push({x:x+dx*k*0.8,z:z+dz*k*0.8,r:rr+0.4});spots.push([x+dx*k*0.8,z+dz*k*0.8,1.1,'dirt']);}
 }
 for(let i=0;i<6;i++){
-  let x,z,n=0;do{const a=R(0,6.28),r=R(4,ARENA-2);x=Math.cos(a)*r;z=Math.sin(a)*r;n++;}while(n<50&&(Math.hypot(x,z-10)<4||obst.some(o=>Math.hypot(o.x-x,o.z-z)<o.r+1.5)));
+  let x,z,n=0;do{const a=R(0,6.28),r=R(4,ARENA-2);x=Math.cos(a)*r;z=Math.sin(a)*r;n++;}while(n<50&&(reserved(x,z,4)||obst.some(o=>Math.hypot(o.x-x,o.z-z)<o.r+1.5)));
   if(i<3){const h=R(0.5,1.1),r=R(0.35,0.5);limb(new V(x,0,z),new V(x,h,z),r,r*0.95);obst.push({x,z,r:r+0.35});}
   else rock(x,z,R(0.6,1.1));
 }
 // boulder groups: one big climbable rock with smaller ones leaning on it
 for(let i=0;i<4;i++){
-  let x,z,n=0;do{const a=R(0,6.28),r=R(7,ARENA-3);x=Math.cos(a)*r;z=Math.sin(a)*r;n++;}while(n<60&&(Math.hypot(x,z-10)<5||obst.some(o=>Math.hypot(o.x-x,o.z-z)<o.r+2.5)));
+  let x,z,n=0;do{const a=R(0,6.28),r=R(7,ARENA-3);x=Math.cos(a)*r;z=Math.sin(a)*r;n++;}while(n<60&&(reserved(x,z,5)||obst.some(o=>Math.hypot(o.x-x,o.z-z)<o.r+2.5)));
   rock(x,z,R(1.1,1.6));
   for(let k=0;k<3;k++){const a=R(0,6.28),d=R(1.6,2.4);rock(x+Math.cos(a)*d,z+Math.sin(a)*d,R(0.35,0.7));}
 }
@@ -287,12 +300,20 @@ const barkTex=(()=>{
   const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t;
 })();
 // merge everything into a few meshes: Quest 2 handles few big meshes far better than many small ones
-scene.add(new THREE.Mesh(mergeGeometries(barkGeos),new THREE.MeshLambertMaterial({map:barkTex})));
-scene.add(new THREE.Mesh(mergeGeometries(leafGeos),new THREE.MeshLambertMaterial({vertexColors:true,flatShading:true})));
-scene.add(new THREE.Mesh(mergeGeometries(rockGeos),new THREE.MeshLambertMaterial({vertexColors:true,flatShading:true})));
+parent.add(new THREE.Mesh(mergeGeometries(barkGeos),new THREE.MeshLambertMaterial({map:barkTex})));
+parent.add(new THREE.Mesh(mergeGeometries(leafGeos),new THREE.MeshLambertMaterial({vertexColors:true,flatShading:true})));
+parent.add(new THREE.Mesh(mergeGeometries(rockGeos),new THREE.MeshLambertMaterial({vertexColors:true,flatShading:true})));
+const forestCol={boxes,caps,obst};parent=scene;
 
 /* ---------- ground: a large painted colour map times a small tiling grass texture ---------- */
 const ANISO=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+// draw f() so it also wraps over the edges of an N×N tiling texture
+function wrapDraw(g,N,x,y,f){const xs=[0],ys=[0];if(x<24)xs.push(N);if(x>N-24)xs.push(-N);if(y<24)ys.push(N);if(y>N-24)ys.push(-N);
+  for(const ox of xs)for(const oy of ys){g.save();g.translate(ox,oy);f();g.restore();}}
+function canvasTex(N,paint,repeat=true,srgb=true){
+  const c=document.createElement('canvas');c.width=c.height=N;paint(c.getContext('2d'),N);
+  const t=new THREE.CanvasTexture(c);if(repeat)t.wrapS=t.wrapT=THREE.RepeatWrapping;if(srgb)t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=ANISO;return t;
+}
 const groundTex=(()=>{
   const N=2048,k=N/GROUND,c=document.createElement('canvas');c.width=c.height=N;const g=c.getContext('2d');
   const P=v=>(v+GROUND/2)*k;
@@ -319,8 +340,7 @@ const groundTex=(()=>{
 const detailTex=(()=>{
   const N=512,c=document.createElement('canvas');c.width=c.height=N;const g=c.getContext('2d');
   g.fillStyle='rgb(128,128,128)';g.fillRect(0,0,N,N);
-  const wrap=(x,y,f)=>{const xs=[0],ys=[0];if(x<24)xs.push(N);if(x>N-24)xs.push(-N);if(y<24)ys.push(N);if(y>N-24)ys.push(-N);
-    for(const ox of xs)for(const oy of ys){g.save();g.translate(ox,oy);f();g.restore();}};
+  const wrap=(x,y,f)=>wrapDraw(g,N,x,y,f);
   for(let i=0;i<700;i++){const x=R(0,N),y=R(0,N),r=R(1,3),L=R(70,110)|0;wrap(x,y,()=>{g.fillStyle=`rgb(${L},${L},${L*0.9|0})`;g.beginPath();g.arc(x,y,r,0,6.28);g.fill();});}
   g.lineCap='round';
   for(let i=0;i<5200;i++){
@@ -357,9 +377,10 @@ function drawSign(title,lines){
 document.fonts?.ready.then(()=>{signKey='';});
 
 /* ---------- hands ---------- */
+const handMat=new THREE.MeshLambertMaterial({color:0xffb36b});
 const hands=[0,1].map(i=>{
   const g=renderer.xr.getControllerGrip(i);rig.add(g);
-  const m=new THREE.Mesh(new THREE.SphereGeometry(HR,16,12),M(0xffb36b));m.scale.set(1,0.8,1.2);g.add(m);
+  const m=new THREE.Mesh(new THREE.SphereGeometry(HR,16,12),handMat);m.scale.set(1,0.8,1.2);g.add(m);
   const h={g,src:null,touch:false};
   g.addEventListener('connected',e=>{h.src=e.data;});g.addEventListener('disconnected',()=>{h.src=null;});
   return h;
@@ -410,13 +431,301 @@ const parts=[],pGeo=new THREE.BoxGeometry(0.12,0.12,0.12);
 function poof(p,c){for(let i=0;i<12;i++){const m=new THREE.Mesh(pGeo,M(i%3?c:0xffffff));m.position.copy(p);scene.add(m);
   parts.push({m,v:new V((Math.random()-.5)*5,Math.random()*5+1,(Math.random()-.5)*5),life:0.9});}}
 
+/* ---------- the hedge maze ---------- */
+const MN=9,CELL=3.2,MH=MN*CELL/2,HEDGE_H=3,HEDGE_T=0.7,PILL_Y=0.45;
+const HOME=[4,4],START=[4,8],CORNERS=[[0,0],[MN-1,0],[0,MN-1],[MN-1,MN-1]];
+const DI=[1,-1,0,0],DJ=[0,0,1,-1]; // directions: +x, -x, +z, -z (d^1 is the opposite one)
+const cx=i=>(i-(MN-1)/2)*CELL;     // centre of cell i, in metres
+const mazeGroup=new THREE.Group();mazeGroup.visible=false;scene.add(mazeGroup);
+let Vw,Hw,homeDist,mazeCol={boxes:[],caps:[],obst:[]},hedgeMesh=null;
+// Vw[i][j]: hedge on the west side of cell (i,j), i=0..MN. Hw[i][j]: hedge on the north side, j=0..MN.
+function openDir(i,j,d){
+  if(d===0)return i<MN-1&&!Vw[i+1][j];if(d===1)return i>0&&!Vw[i][j];
+  if(d===2)return j<MN-1&&!Hw[i][j+1];return j>0&&!Hw[i][j];
+}
+function carve(i,j,d){if(d===0)Vw[i+1][j]=false;else if(d===1)Vw[i][j]=false;else if(d===2)Hw[i][j+1]=false;else Hw[i][j]=false;}
+const inGrid=(i,j)=>i>=0&&i<MN&&j>=0&&j<MN;
+function genMaze(){
+  Vw=[...Array(MN+1)].map(()=>Array(MN).fill(true));Hw=[...Array(MN)].map(()=>Array(MN+1).fill(true));
+  // depth-first carving gives one long winding maze...
+  const seen=[...Array(MN)].map(()=>Array(MN).fill(false)),stack=[START.slice()];seen[START[0]][START[1]]=true;
+  while(stack.length){
+    const [i,j]=stack[stack.length-1];
+    const opts=[0,1,2,3].filter(d=>inGrid(i+DI[d],j+DJ[d])&&!seen[i+DI[d]][j+DJ[d]]);
+    if(!opts.length){stack.pop();continue;}
+    const d=opts[Math.random()*opts.length|0];carve(i,j,d);seen[i+DI[d]][j+DJ[d]]=true;stack.push([i+DI[d],j+DJ[d]]);
+  }
+  // ...then remove every dead end and open a few extra gaps, so there are loops to escape through
+  for(let i=0;i<MN;i++)for(let j=0;j<MN;j++){
+    if([0,1,2,3].filter(d=>openDir(i,j,d)).length<=1){
+      const closed=[0,1,2,3].filter(d=>!openDir(i,j,d)&&inGrid(i+DI[d],j+DJ[d]));if(closed.length)carve(i,j,closed[Math.random()*closed.length|0]);
+    }
+  }
+  for(let k=0;k<8;k++)carve(1+(Math.random()*(MN-2)|0),1+(Math.random()*(MN-2)|0),Math.random()*4|0);
+  for(let d=0;d<4;d++)carve(HOME[0],HOME[1],d);
+  // distance to the home square, used by chasers that were caught and fly home
+  homeDist=[...Array(MN)].map(()=>Array(MN).fill(1e9));homeDist[HOME[0]][HOME[1]]=0;
+  const q=[HOME.slice()];
+  while(q.length){const [i,j]=q.shift();for(let d=0;d<4;d++)if(openDir(i,j,d)){const a=i+DI[d],b=j+DJ[d];if(homeDist[a][b]>homeDist[i][j]+1){homeDist[a][b]=homeDist[i][j]+1;q.push([a,b]);}}}
+}
+const hedgeTex=canvasTex(256,(g,N)=>{
+  g.fillStyle='hsl(112,42%,16%)';g.fillRect(0,0,N,N);
+  for(let i=0;i<1500;i++){
+    const x=R(0,N),y=R(0,N),rx=R(3,7),ry=rx*R(0.45,0.7),a=R(0,3.14),col=`hsl(${R(95,125)},${R(35,55)}%,${R(14,38)}%)`;
+    wrapDraw(g,N,x,y,()=>{g.fillStyle=col;g.beginPath();g.ellipse(x,y,rx,ry,a,0,6.28);g.fill();});
+  }
+});
+const hedgeMat=new THREE.MeshLambertMaterial({map:hedgeTex});
+function buildMaze(){
+  if(hedgeMesh){mazeGroup.remove(hedgeMesh);hedgeMesh.geometry.dispose();}
+  const geos=[],col={boxes:[],caps:[],obst:[]};
+  const wall=(x,z,w,d)=>{
+    const g=new THREE.BoxGeometry(w,HEDGE_H,d),p=g.attributes.position,n=g.attributes.normal,uv=g.attributes.uv;
+    for(let i=0;i<p.count;i++){ // texture in world metres, so long hedges are not stretched
+      const X=p.getX(i)+x,Y=p.getY(i)+HEDGE_H/2,Z=p.getZ(i)+z;
+      if(Math.abs(n.getX(i))>0.5)uv.setXY(i,Z/1.6,Y/1.6);else if(Math.abs(n.getY(i))>0.5)uv.setXY(i,X/1.6,Z/1.6);else uv.setXY(i,X/1.6,Y/1.6);
+    }
+    g.translate(x,HEDGE_H/2,z);geos.push(g);
+    const b=new THREE.Box3(new V(x-w/2,0,z-d/2),new V(x+w/2,HEDGE_H,z+d/2));b.slip=true;col.boxes.push(b); // hedges can't be climbed
+  };
+  for(let i=0;i<=MN;i++)for(let j=0;j<MN;j++)if(Vw[i][j])wall((i-MN/2)*CELL,cx(j),HEDGE_T,CELL+HEDGE_T);
+  for(let i=0;i<MN;i++)for(let j=0;j<=MN;j++)if(Hw[i][j])wall(cx(i),(j-MN/2)*CELL,CELL+HEDGE_T,HEDGE_T);
+  hedgeMesh=new THREE.Mesh(mergeGeometries(geos),hedgeMat);mazeGroup.add(hedgeMesh);
+  mazeCol=col;
+}
+// gravel floor
+{
+  const S=MN*CELL+8,tex=canvasTex(512,(g,N)=>{
+    g.fillStyle='hsl(36,16%,50%)';g.fillRect(0,0,N,N);
+    for(let i=0;i<7000;i++){const x=R(0,N),y=R(0,N),r=R(0.8,2.6),col=`hsl(${R(25,45)},${R(5,20)}%,${R(32,74)}%)`;
+      wrapDraw(g,N,x,y,()=>{g.fillStyle=col;g.beginPath();g.arc(x,y,r,0,6.28);g.fill();});}
+  });
+  tex.repeat.set(S/3,S/3);
+  const floor=new THREE.Mesh(new THREE.PlaneGeometry(S,S),new THREE.MeshLambertMaterial({map:tex}));
+  floor.rotation.x=-Math.PI/2;floor.position.y=0.006;mazeGroup.add(floor);
+}
+// glow berries (one instanced mesh = one draw call for all of them)
+const pillMesh=new THREE.InstancedMesh(new THREE.SphereGeometry(0.11,10,8),new THREE.MeshBasicMaterial({color:0xfff3a0}),400);
+mazeGroup.add(pillMesh);
+let pills=[],left=0;const _m=new THREE.Matrix4();
+function placePills(){
+  pills=[];
+  const isHome=(i,j)=>i===HOME[0]&&j===HOME[1],isStart=(i,j)=>i===START[0]&&j===START[1],isCorner=(i,j)=>CORNERS.some(c=>c[0]===i&&c[1]===j);
+  for(let i=0;i<MN;i++)for(let j=0;j<MN;j++){
+    if(!isHome(i,j)&&!isStart(i,j)&&!isCorner(i,j))pills.push({x:cx(i),z:cx(j),alive:true});
+    if(openDir(i,j,0)&&!isHome(i,j)&&!isHome(i+1,j))pills.push({x:cx(i)+CELL/2,z:cx(j),alive:true});
+    if(openDir(i,j,2)&&!isHome(i,j)&&!isHome(i,j+1))pills.push({x:cx(i),z:cx(j)+CELL/2,alive:true});
+  }
+  pillMesh.count=pills.length;left=pills.length;
+  pills.forEach((p,k)=>{_m.makeTranslation(p.x,PILL_Y,p.z);pillMesh.setMatrixAt(k,_m);});pillMesh.instanceMatrix.needsUpdate=true;
+}
+// cherries: eat one and the chasers get scared, then you can hunt them
+const cherryGeo=new THREE.SphereGeometry(0.13,12,10),stemGeo=new THREE.CylinderGeometry(0.012,0.012,0.36,5),cLeafGeo=new THREE.SphereGeometry(0.06,8,6);
+const cherries=CORNERS.map(()=>{
+  const g=new THREE.Group();
+  for(const s of [-1,1]){
+    const b=new THREE.Mesh(cherryGeo,M(0xc8102e));b.position.set(s*0.11,0,0);g.add(b);
+    const st=new THREE.Mesh(stemGeo,M(0x2f7d32));st.position.set(s*0.055,0.2,0);st.rotation.z=s*0.35;g.add(st);
+  }
+  const lf=new THREE.Mesh(cLeafGeo,M(0x2f7d32));lf.position.set(0.07,0.37,0);lf.scale.set(1.6,0.3,0.8);g.add(lf);
+  g.scale.setScalar(1.5);mazeGroup.add(g);return {g,alive:false};
+});
+function placeCherries(){cherries.forEach((c,k)=>{c.alive=true;c.g.visible=true;c.g.position.set(cx(CORNERS[k][0]),0.55,cx(CORNERS[k][1]));});}
+// chasers: spiky balls with glowing eyes
+const PHI=(1+Math.sqrt(5))/2;
+const ICO=[[-1,PHI,0],[1,PHI,0],[-1,-PHI,0],[1,-PHI,0],[0,-1,PHI],[0,1,PHI],[0,-1,-PHI],[0,1,-PHI],[PHI,0,-1],[PHI,0,1],[-PHI,0,-1],[-PHI,0,1]].map(a=>new V(...a).normalize());
+const chBodyGeo=new THREE.IcosahedronGeometry(0.36,1),spikeGeo=new THREE.ConeGeometry(0.09,0.32,6);
+const chEyeGeo=new THREE.SphereGeometry(0.1,10,8),chPupGeo=new THREE.SphereGeometry(0.05,8,6),pupMat=new THREE.MeshBasicMaterial({color:0xff3b30});
+const chasers=[0x6a1b9a,0xb71c1c,0x00695c,0x8d4e12].map((c,k)=>{
+  const g=new THREE.Group(),body=new THREE.Group(),mat=new THREE.MeshLambertMaterial({color:c,flatShading:true});
+  body.add(new THREE.Mesh(chBodyGeo,mat));
+  for(const d of ICO){const s=new THREE.Mesh(spikeGeo,mat);s.position.copy(d).multiplyScalar(0.42);s.quaternion.setFromUnitVectors(UP,d);body.add(s);}
+  g.add(body);
+  for(const sx of [-1,1]){
+    const e=new THREE.Mesh(chEyeGeo,M(0xffffff));e.position.set(sx*0.14,0.08,0.33);g.add(e);
+    const p=new THREE.Mesh(chPupGeo,pupMat);p.position.set(sx*0.14,0.08,0.42);g.add(p);
+  }
+  mazeGroup.add(g);
+  return {g,body,mat,c,k,i:HOME[0],j:HOME[1],ni:HOME[0],nj:HOME[1],prog:0,dir:0,mode:'home',scared:false,releaseAt:Infinity,x:0,z:0};
+});
+function resetChasers(){for(const ch of chasers){ch.mode='home';ch.scared=false;ch.releaseAt=Infinity;ch.i=ch.ni=HOME[0];ch.j=ch.nj=HOME[1];ch.prog=0;}}
+function playerCell(){const f=v=>Math.max(0,Math.min(MN-1,Math.floor((v+MH)/CELL)));return [f(head.x),f(head.z)];}
+function chooseNext(ch){
+  let opts=[0,1,2,3].filter(d=>openDir(ch.i,ch.j,d)),d=opts[0];
+  if(ch.mode==='eaten'){let b=1e9;for(const o of opts){const s=homeDist[ch.i+DI[o]][ch.j+DJ[o]];if(s<b){b=s;d=o;}}}
+  else{
+    if(opts.length>1)opts=opts.filter(o=>o!==(ch.dir^1)); // no U-turns
+    const [pi,pj]=playerCell();let tgt=[pi,pj],how='to';
+    if(ch.scared)how='away';
+    else if(ch.k===1)tgt=[pi+Math.sign(vel.x)*2,pj+Math.sign(vel.z)*2]; // tries to cut you off
+    else if(ch.k===2&&Math.random()<0.4)how='rand';                      // a bit unpredictable
+    else if(ch.k===3&&Math.hypot(pi-ch.i,pj-ch.j)<3)tgt=[0,MN-1];         // shy when close
+    if(how==='rand')d=opts[Math.random()*opts.length|0];
+    else{let b=Infinity;for(const o of opts){let s=Math.hypot(ch.i+DI[o]-tgt[0],ch.j+DJ[o]-tgt[1])+Math.random()*0.3;if(how==='away')s=-s;if(s<b){b=s;d=o;}}}
+  }
+  ch.dir=d;ch.ni=ch.i+DI[d];ch.nj=ch.j+DJ[d];
+}
+let mlevel=0,score=0,lives=3,mState='ready',mUntil=0,frightUntil=0,mbest=0,pillTone=0;
+try{mbest=parseInt(localStorage.getItem('grenhopp-maze-best'))||0}catch(e){}
+const chaseSpeed=()=>Math.min(4.2,1.9+mlevel*0.3);
+function moveChaser(ch,dt,t){
+  if(ch.mode==='home'){
+    ch.x=cx(HOME[0])+Math.cos(ch.k*1.57+t)*0.6;ch.z=cx(HOME[1])+Math.sin(ch.k*1.57+t)*0.6;
+    if(mState==='play'&&t>ch.releaseAt){ch.mode='chase';ch.i=ch.ni=HOME[0];ch.j=ch.nj=HOME[1];ch.prog=1;ch.dir=Math.random()*4|0;}
+    return;
+  }
+  ch.prog+=(ch.mode==='eaten'?6:ch.scared?1.4:chaseSpeed())*dt/CELL;
+  for(let n=0;ch.prog>=1&&n<4;n++){
+    ch.prog-=1;ch.i=ch.ni;ch.j=ch.nj;
+    if(ch.mode==='eaten'&&ch.i===HOME[0]&&ch.j===HOME[1])ch.mode='chase';
+    chooseNext(ch);
+  }
+  ch.x=cx(ch.i)+(cx(ch.ni)-cx(ch.i))*ch.prog;ch.z=cx(ch.j)+(cx(ch.nj)-cx(ch.j))*ch.prog;
+}
+function chaserLook(ch,t){
+  ch.body.visible=ch.mode!=='eaten';
+  if(ch.scared){const blink=frightUntil-t<2&&Math.floor(t*6)%2;ch.mat.color.setHex(blink?0xffffff:0x9ec5ff);}else ch.mat.color.setHex(ch.c);
+  ch.g.position.set(ch.x,0.7+Math.sin(t*4+ch.k)*0.08,ch.z);
+  if(ch.mode!=='home')ch.g.rotation.y=Math.atan2(DI[ch.dir],DJ[ch.dir]);
+  ch.body.rotation.x+=0.02;
+}
+function nextMaze(){
+  mlevel++;genMaze();buildMaze();setGame('maze');placePills();placeCherries();resetChasers();resetPlayer();
+  mState='ready';mUntil=clock.elapsedTime+3;frightUntil=0;
+}
+function updMaze(dt,t){
+  for(const c of cherries)if(c.alive){c.g.rotation.y+=dt*1.5;c.g.position.y=0.55+Math.sin(t*2+c.g.position.x)*0.08;}
+  if(mState==='ready'&&t>mUntil){mState='play';for(const ch of chasers)ch.releaseAt=t+1+ch.k*2.5;}
+  else if(mState==='caught'&&t>mUntil){
+    if(lives<=0){mState='over';mUntil=t+7;if(score>mbest){mbest=score;try{localStorage.setItem('grenhopp-maze-best',String(mbest))}catch(e){}}}
+    else{resetChasers();resetPlayer();mState='ready';mUntil=t+2;}
+  }
+  else if(mState==='clear'&&t>mUntil)nextMaze();
+  else if(mState==='over'&&t>mUntil){enterLobby();return;}
+  if(mState==='play'){
+    for(let k=0;k<pills.length;k++){
+      const p=pills[k];if(!p.alive||!nearPlayer(p.x,PILL_Y,p.z,0.75,0.35))continue;
+      p.alive=false;_m.makeScale(0,0,0);pillMesh.setMatrixAt(k,_m);pillMesh.instanceMatrix.needsUpdate=true;
+      score+=10;left--;tone(pillTone?880:1046,pillTone?990:1175,0.06,'sine',0.07);pillTone^=1;
+    }
+    for(const c of cherries){
+      const p=c.g.position;if(!c.alive||!nearPlayer(p.x,p.y,p.z,0.85,0.4))continue;
+      c.alive=false;c.g.visible=false;score+=50;frightUntil=t+Math.max(4,9-mlevel);
+      [0,0.08,0.16].forEach((d,i)=>tone(500+i*200,800+i*200,0.15,'square',0.08,d));
+      for(const ch of chasers)if(ch.mode==='chase'){ // turn around and run
+        ch.scared=true;[ch.i,ch.ni]=[ch.ni,ch.i];[ch.j,ch.nj]=[ch.nj,ch.j];ch.prog=1-ch.prog;ch.dir^=1;
+      }
+    }
+    if(t>=frightUntil)for(const ch of chasers)ch.scared=false;
+    for(const ch of chasers){
+      moveChaser(ch,dt,t);
+      if(ch.mode!=='chase'||!nearPlayer(ch.x,0.7,ch.z,mode==='vr'?0.75:1.0,0.45))continue;
+      if(ch.scared){
+        ch.scared=false;ch.mode='eaten';score+=200;poof(ch.g.position,ch.c);
+        tone(300,1200,0.3,'sawtooth',0.12);
+      }else{
+        lives--;mState='caught';mUntil=t+2.5;tone(500,80,0.9,'sawtooth',0.15);
+        for(const h of hands)haptic(h,1,400);break;
+      }
+    }
+    if(left===0&&mState==='play'){mState='clear';mUntil=t+4;[0,0.12,0.24,0.36,0.48].forEach((d,i)=>tone(440*(1+i*0.25),660*(1+i*0.25),0.25,'triangle',0.15,d));}
+  }else for(const ch of chasers)if(ch.mode==='home')moveChaser(ch,dt,t);
+  for(const ch of chasers)chaserLook(ch,t);
+}
+
+/* ---------- boosters ---------- */
+const boostGeo=new THREE.IcosahedronGeometry(0.2,1),boostMat=new THREE.MeshBasicMaterial({color:0x5ff2ff});
+const ringGeo=new THREE.TorusGeometry(0.32,0.03,6,24),ringMat=new THREE.MeshBasicMaterial({color:0xfff176});
+const boosts=[0,1,2].map(()=>{
+  const g=new THREE.Group();g.add(new THREE.Mesh(boostGeo,boostMat));
+  const r1=new THREE.Mesh(ringGeo,ringMat);g.add(r1);const r2=r1.clone();r2.rotation.x=Math.PI/2;g.add(r2);
+  g.visible=false;scene.add(g);return {g,active:false,respawnAt:0,base:[0,0,0]};
+});
+let boostUntil=0;
+const boosting=()=>clock.elapsedTime<boostUntil;
+function boostSpot(){
+  if(game==='maze'){let i,j;do{i=Math.random()*MN|0;j=Math.random()*MN|0;}while((i===HOME[0]&&j===HOME[1])||(i===START[0]&&j===START[1]));return [cx(i),0.9,cx(j)];}
+  let x,z,n=0;do{const a=Math.random()*6.28,r=4+Math.random()*(ARENA-6);x=Math.cos(a)*r;z=Math.sin(a)*r;n++;}while(n<50&&blocked(x,z));
+  return [x,0.75,z];
+}
+function updBoosts(dt,t){
+  const n=game==='forest'?3:2,playing=mode!=='menu'&&(game==='forest'?state!=='menu':mState==='play'||mState==='ready');
+  boosts.forEach((b,k)=>{
+    if(k>=n||mode==='menu'){b.g.visible=false;return;}
+    if(!b.active){if(playing&&t>b.respawnAt){b.base=boostSpot();b.active=true;b.g.visible=true;}return;}
+    b.g.position.set(b.base[0],b.base[1]+Math.sin(t*2.5+k)*0.1,b.base[2]);b.g.rotation.y+=dt*2;b.g.rotation.x+=dt*1.3;
+    if(playing&&nearPlayer(b.g.position.x,b.g.position.y,b.g.position.z,0.8,0.4)){
+      b.active=false;b.g.visible=false;b.respawnAt=t+18;boostUntil=t+8;
+      tone(300,1500,0.4,'sawtooth',0.1);for(const h of hands)haptic(h,0.6,150);
+    }
+  });
+  handMat.emissive.setHex(boosting()?0x2299ff:0x000000);
+}
+// is the player's head (horizontally) or a hand close to this point?
+function nearPlayer(x,y,z,rHead,rHand){
+  if(Math.hypot(head.x-x,head.z-z)<rHead&&Math.abs(head.y-y)<1.3)return true;
+  if(mode==='vr')for(const h of hands){if(!h.src)continue;h.g.getWorldPosition(tmp);if(Math.hypot(tmp.x-x,tmp.y-y,tmp.z-z)<rHand){haptic(h,0.4,30);return true;}}
+  return false;
+}
+function setGame(g){
+  game=g;const f=g==='forest';
+  forestGroup.visible=f;mazeGroup.visible=!f;
+  if(!f)for(const b of bots)b.g.visible=b.sh.visible=false;
+  const w=f?forestCol:mazeCol;boxes=w.boxes;caps=w.caps;obst=w.obst;
+  if(f)sign.position.set(-0.6,7.2,0.4);else sign.position.set(cx(HOME[0]),4.6,cx(HOME[1]));
+}
+
+/* ---------- portals: the forest is the lobby, each portal leads into a game ---------- */
+const portalTime={value:0};
+function makePortal(label,c1,c2,parentGroup,x,z,rotY){
+  const g=new THREE.Group();
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(1.1,0.12,10,40),new THREE.MeshLambertMaterial({color:0x8a6a45,flatShading:true}));g.add(ring);
+  for(const s of [-1,1]){ // two posts down to the ground
+    const post=new THREE.Mesh(new THREE.CylinderGeometry(0.1,0.13,1.1,8),ring.material);post.position.set(s*1.0,-0.95,0);g.add(post);
+  }
+  const disc=new THREE.Mesh(new THREE.CircleGeometry(1.02,48),new THREE.ShaderMaterial({
+    transparent:true,side:THREE.DoubleSide,depthWrite:false,
+    uniforms:{t:portalTime,c1:{value:new THREE.Color(c1)},c2:{value:new THREE.Color(c2)}},
+    vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    fragmentShader:`varying vec2 vUv;uniform float t;uniform vec3 c1,c2;
+      void main(){vec2 p=vUv*2.-1.;float r=length(p),a=atan(p.y,p.x);
+        float sw=sin(a*3.+r*9.-t*3.)*.5+.5;vec3 col=mix(c1,c2,sw)+pow(1.-r,3.)*.8;
+        gl_FragColor=vec4(col,smoothstep(1.,.85,r)*.9);}`
+  }));g.add(disc);
+  const lc=document.createElement('canvas');lc.width=512;lc.height=128;const lx=lc.getContext('2d');
+  const drawLabel=()=>{lx.clearRect(0,0,512,128);lx.fillStyle='#16402a';lx.beginPath();lx.roundRect(4,4,504,120,28);lx.fill();
+    lx.fillStyle='#ffd43b';lx.font='800 64px "Baloo 2",sans-serif';lx.textAlign='center';lx.textBaseline='middle';lx.fillText(label,256,68);lt.needsUpdate=true;};
+  const lt=new THREE.CanvasTexture(lc);lt.colorSpace=THREE.SRGBColorSpace;drawLabel();document.fonts?.ready.then(drawLabel);
+  const tag=new THREE.Mesh(new THREE.PlaneGeometry(2,0.5),new THREE.MeshBasicMaterial({map:lt,transparent:true,side:THREE.DoubleSide}));tag.position.y=1.65;g.add(tag);
+  g.position.set(x,1.1,z);g.rotation.y=rotY;parentGroup.add(g);
+  return {g,x,z,armed:false};
+}
+const lobbyPortals={
+  pipp:makePortal('Pippjakt',0xffb703,0xfb5607,forestGroup,PORTALS[0].x,PORTALS[0].z,0),
+  maze:makePortal('Häcklabyrinten',0x3a86ff,0x8338ec,forestGroup,PORTALS[1].x,PORTALS[1].z,0)
+};
+const exitPortal=makePortal('Till lobbyn',0x80ed99,0x22577a,mazeGroup,cx(START[0]),(START[1]+1-MN/2)*CELL-HEDGE_T/2-0.15,0);
+// a portal fires when the head goes through it. It is armed only once the player has stepped away from it,
+// so you don't fall straight back in where you appear.
+function portalHit(p){
+  const d=Math.hypot(head.x-p.x,head.z-p.z);
+  if(d>2.5)p.armed=true;
+  if(p.armed&&d<0.8&&head.y<3){p.armed=false;tone(200,1600,0.6,'sine',0.15);for(const h of hands)haptic(h,0.8,200);return true;}
+  return false;
+}
+function enterLobby(){
+  setGame('forest');state='lobby';placeBots();resetPlayer();
+  for(const p of Object.values(lobbyPortals))p.armed=false;
+}
+
 /* ---------- collision helper: push point p (radius r) out of ground & boxes ---------- */
 const _ab=new V(),_d=new V();
 function pushOut(p,r){
-  const q=p.clone(),t=new V();
+  const q=p.clone(),t=new V();lastSlip=false;
   if(q.y<r){t.y+=r-q.y;q.y=r;}
   for(const b of boxes){
     if(q.x>b.min.x-r&&q.x<b.max.x+r&&q.y>b.min.y-r&&q.y<b.max.y+r&&q.z>b.min.z-r&&q.z<b.max.z+r){
+      if(b.slip)lastSlip=true;
       const o=[['x',b.min.x-r-q.x],['x',b.max.x+r-q.x],['y',b.min.y-r-q.y],['y',b.max.y+r-q.y],['z',b.min.z-r-q.z],['z',b.max.z+r-q.z]];
       let k=o[0];for(const e of o)if(Math.abs(e[1])<Math.abs(k[1]))k=e;
       q[k[0]]+=k[1];t[k[0]]+=k[1];
@@ -433,16 +742,25 @@ function pushOut(p,r){
 }
 
 /* ---------- game state ---------- */
-let mode='menu',state='menu',level=0,caught=0,tStart=0,tEnd=0,nextAt=0,best=null;
+let mode='menu',state='menu',level=0,caught=0,tStart=0,tEnd=0,nextAt=0,best=null,game='forest';
 try{best=parseFloat(localStorage.getItem('grenhopp-best'))||null}catch(e){}
 const vel=new V(),hist=[],head=new V(),tmp=new V();
 let yaw=0,pitch=0,grounded=false;const keys={};
 const fmt=s=>s.toFixed(1).replace('.',',')+' s';
 const fleeSpeed=()=>Math.min(6,2.4+level*0.5);
 
-function resetPlayer(){rig.position.set(0,0,10);vel.set(0,0,0);hist.length=0;for(const h of hands)h.touch=false;}
+function resetPlayer(){
+  const [sx,sz]=game==='maze'?[cx(START[0]),cx(START[1])]:[0,10];
+  // place the rig so the player's head (not the middle of the play space) lands on the start point
+  rig.position.set(sx-camera.position.x*(mode==='vr'),0,sz-camera.position.z*(mode==='vr'));
+  vel.set(0,0,0);hist.length=0;for(const h of hands)h.touch=false;
+}
 function startRound(){level++;caught=0;placeBots();tStart=clock.elapsedTime;state='play';}
-function newGame(){level=0;resetPlayer();startRound();}
+function newGame(){
+  boostUntil=0;for(const b of boosts){b.active=false;b.g.visible=false;b.respawnAt=clock.elapsedTime+3;}
+  level=0;enterLobby();
+}
+function startMaze(){state='maze';mlevel=0;score=0;lives=3;nextMaze();exitPortal.armed=false;}
 function tagBot(b){
   b.tag=0.001;caught++;poof(b.g.position,b.c);
   tone(520,900,0.12,'square',0.12);tone(780,1400,0.18,'triangle',0.15,0.08);
@@ -455,7 +773,7 @@ function tagBot(b){
 
 /* ---------- physics ---------- */
 function physics(dt){
-  let touching=false,nTouch=0;const corr=new V();
+  let touching=false,nTouch=0;const corr=new V(),slipC=new V(),bst=boosting(),maxv=bst?12:MAXV;
   rig.updateMatrixWorld(true);
   if(mode==='vr'){
     for(const h of hands){
@@ -468,6 +786,12 @@ function physics(dt){
         else{corr.add(h.anchor.clone().sub(tmp));nTouch++;continue;}
       }
       const c=pushOut(tmp,HR);
+      if(c.lengthSq()>1e-8&&lastSlip){
+        // hedges are slippery: you can push off them, but not grab and climb
+        slipC.add(c);if(!h.slip){h.slip=true;tone(220,160,0.05,'triangle',0.06);haptic(h,0.2,15);}
+        continue;
+      }
+      h.slip=false;
       if(c.lengthSq()>1e-8){
         h.touch=true;h.n=c.clone().normalize();h.anchor=tmp.clone().add(c);
         corr.add(c);nTouch++;
@@ -475,17 +799,20 @@ function physics(dt){
       }
     }
   }
+  if(slipC.lengthSq()>0){slipC.y=Math.max(0,slipC.y);rig.position.add(slipC);vel.addScaledVector(slipC,0.6/dt);}
   if(nTouch){touching=true;corr.divideScalar(nTouch);}
   if(corr.length()>0.3)corr.setLength(0.3);
   if(touching){
     // hands are planted: the body moves instead of the hands, and we remember that speed for the throw
     rig.position.add(corr);
     hist.push(corr.clone().divideScalar(dt));if(hist.length>6)hist.shift();
-    vel.set(0,0,0);for(const v of hist)vel.add(v);vel.divideScalar(hist.length).multiplyScalar(1.3);
-    if(vel.length()>MAXV)vel.setLength(MAXV);
+    vel.set(0,0,0);for(const v of hist)vel.add(v);vel.divideScalar(hist.length).multiplyScalar(bst?1.75:1.3);
   }else{
-    hist.length=0;vel.y-=GRAV*dt;rig.position.addScaledVector(vel,dt);
+    hist.length=0;vel.y-=GRAV*dt;
   }
+  if(vel.length()>maxv)vel.setLength(maxv);
+  if(game==='maze')vel.y=Math.min(vel.y,bst?5.5:4.5); // no flying over the hedges
+  if(!touching)rig.position.addScaledVector(vel,dt);
   rig.updateMatrixWorld(true);
   camera.getWorldPosition(head);
   const hc=pushOut(head,0.22);
@@ -496,11 +823,16 @@ function physics(dt){
   if(fc.lengthSq()>0){const n=fc.clone().normalize(),d=vel.dot(n);if(d<0)vel.addScaledVector(n,-d);}
   if(mode==='desk'){
     const f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0),s=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);
-    vel.x=(-Math.sin(yaw)*f+Math.cos(yaw)*s)*6;vel.z=(-Math.cos(yaw)*f-Math.sin(yaw)*s)*6;
+    const sp=bst?9:6;vel.x=(-Math.sin(yaw)*f+Math.cos(yaw)*s)*sp;vel.z=(-Math.cos(yaw)*f-Math.sin(yaw)*s)*sp;
     if(keys.Space&&grounded)vel.y=6;
   }else if(grounded&&!touching){const k=Math.pow(0.05,dt);vel.x*=k;vel.z*=k;}
-  const rr=Math.hypot(rig.position.x,rig.position.z);
-  if(rr>ARENA){rig.position.x*=ARENA/rr;rig.position.z*=ARENA/rr;vel.x*=-0.3;vel.z*=-0.3;}
+  if(game==='forest'){
+    const rr=Math.hypot(rig.position.x,rig.position.z);
+    if(rr>ARENA){rig.position.x*=ARENA/rr;rig.position.z*=ARENA/rr;vel.x*=-0.3;vel.z*=-0.3;}
+  }else{
+    const lim=MH-0.4;
+    for(const a of ['x','z']){const hp=head[a],c=Math.max(-lim,Math.min(lim,hp));if(c!==hp){rig.position[a]+=c-hp;vel[a]=0;}}
+  }
   if(rig.position.y<-10)resetPlayer();
 }
 
@@ -535,21 +867,49 @@ renderer.setAnimationLoop(()=>{
   const dt=Math.min(clock.getDelta(),0.05),t=clock.elapsedTime;
   if(mode==='menu'){yaw+=dt*0.08;camera.rotation.set(-0.12,yaw,0);}
   else{if(mode==='desk')camera.rotation.set(pitch,yaw,0);physics(dt);}
-  updBots(dt,t);
+  rig.updateMatrixWorld(true);camera.getWorldPosition(head);
+  portalTime.value=t;
+  if(game==='forest'){
+    updBots(dt,t);
+    if(state==='done'&&t>nextAt){state='lobby';placeBots();}
+    if(state==='lobby'&&mode!=='menu'){
+      if(portalHit(lobbyPortals.pipp))startRound();
+      else if(portalHit(lobbyPortals.maze))startMaze();
+    }
+  }else{
+    updMaze(dt,t);
+    if(game==='maze'&&portalHit(exitPortal))enterLobby();
+  }
+  updBoosts(dt,t);
   for(let i=parts.length-1;i>=0;i--){const p=parts[i];p.life-=dt;p.v.y-=9.8*dt;p.m.position.addScaledVector(p.v,dt);p.m.rotation.x+=dt*6;
     if(p.life<=0){scene.remove(p.m);parts.splice(i,1);}}
-  if(state==='done'&&t>nextAt)startRound();
-  camera.getWorldPosition(head);sign.rotation.y=Math.atan2(head.x-sign.position.x,head.z-sign.position.z);
-  if(state==='menu')drawSign('Grenhopp',['Tryck händerna mot marken','och kasta dig framåt!']);
-  else if(state==='play'&&level===1&&t-tStart<12)drawSign('Gå på händerna!',['Tryck ner i marken','och dra bakåt']);
-  else if(state==='play')drawSign('Runda '+level,['Fångade: '+caught+' av '+NBOTS,'Tid: '+fmt(t-tStart)]);
-  else drawSign('Klart på '+fmt(tEnd)+'!',['Rekord: '+fmt(best),'Nästa runda om '+Math.ceil(nextAt-t)+' …']);
+  sign.rotation.y=Math.atan2(head.x-sign.position.x,head.z-sign.position.z);
+  const bs=boosting()?' · Boost '+Math.ceil(boostUntil-t)+' s':'';
+  if(mode==='menu')drawSign('Grenhopp',['Tryck händerna mot marken','och kasta dig framåt!']);
+  else if(game==='forest'){
+    if(state==='lobby')drawSign('Lobbyn',['Gå in i en portal!',best?'Pippjakt-rekord: '+fmt(best):'Tryck ner i marken och dra bakåt']);
+    else if(state==='play')drawSign('Pippjakt · runda '+level,['Fångade: '+caught+' av '+NBOTS,'Tid: '+fmt(t-tStart)+bs]);
+    else drawSign('Klart på '+fmt(tEnd)+'!',['Rekord: '+fmt(best),'Tillbaka till lobbyn …']);
+  }else{
+    const sc='Poäng: '+score+' · Liv: '+lives;
+    if(mState==='ready')drawSign('Nivå '+mlevel,['Plocka alla glödbär!','Start om '+Math.ceil(mUntil-t)+' …']);
+    else if(mState==='play')drawSign('Bär kvar: '+left,[sc,t<frightUntil?'Jaga dem! '+Math.ceil(frightUntil-t)+' s'+bs:'Akta taggisarna!'+bs]);
+    else if(mState==='caught')drawSign('Fångad!',['Liv kvar: '+lives,'']);
+    else if(mState==='clear')drawSign('Labyrinten klar!',['Poäng: '+score,'Nästa nivå …']);
+    else drawSign('Slut!',['Poäng: '+score,'Rekord: '+mbest]);
+  }
   renderer.render(scene,camera);
 });
 
 /* ---------- UI wiring ---------- */
-function showMenu(){mode='menu';state='menu';$('ui').hidden=false;$('hud').hidden=$('hint').hidden=$('cross').hidden=true;resetPlayer();camera.position.set(0,1.6,0);
+function showMenu(){mode='menu';state='menu';setGame('forest');$('ui').hidden=false;$('hud').hidden=$('hint').hidden=$('cross').hidden=true;camera.position.set(0,1.6,0);resetPlayer();
+  for(const b of bots){b.g.visible=b.sh.visible=!b.dead;}
   if(document.pointerLockElement)document.exitPointerLock();}
+// hook for automated tests only (open the page with #test)
+if(location.hash==='#test')window.__grenhopp={
+  move(x,z){rig.position.x=x;rig.position.z=z;vel.set(0,0,0);},
+  info:()=>({game,state,mState,left,score,lives,level,boost:boosting()})
+};
 $('note').textContent='';
 if(navigator.xr){
   navigator.xr.isSessionSupported('immersive-vr').then(ok=>{

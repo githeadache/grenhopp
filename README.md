@@ -1,6 +1,10 @@
-# Grenhopp – testspel för Quest 2 (WebXR)
+# Grenhopp – VR-spel för Quest 2 (WebXR)
 
-Ett jaktspel där du bara rör dig med armarna. Fånga fem "pippar" så fort du kan.
+Du rör dig bara med armarna. Skogen är en lobby med portaler till spelen:
+- **Pippjakt** – fånga fem pippar så fort du kan.
+- **Häcklabyrinten** – plocka alla glödbär, undvik taggisarna, ät körsbär för att jaga dem.
+
+Boosters (blåa klot med gula ringar) ger 8 sekunders fart.
 Allt ligger i `index.html` (three.js laddas från CDN). Kostnad: 0 kr.
 
 ## Spela på Quest 2 – alternativ A: GitHub Pages (enklast, ingen kabel)
