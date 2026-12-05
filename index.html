@@ -72,7 +72,7 @@ import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 {
 const $=id=>document.getElementById(id);
 const V=THREE.Vector3;
-const ARENA=24, GRAV=9.8, MAXV=9.5, HR=0.07, NBOTS=5, LEG=0.9;
+const ARENA=24, GRAV=9.8, MAXV=9.5, HR=0.07, NBOTS=5, LEG=0.9, TORSO=0.75; // TORSO: how far below the eyes the torso rests on the ground
 
 /* ---------- renderer & scene ---------- */
 const renderer=new THREE.WebGLRenderer({antialias:true});
@@ -951,15 +951,22 @@ function physics(dt){
   camera.getWorldPosition(head);
   const hc=pushOut(head,0.22);
   if(hc.lengthSq()>0){rig.position.add(hc);const n=hc.clone().normalize(),d=vel.dot(n);if(d<0)vel.addScaledVector(n,-d);}
-  // VR: only head and hands are solid. Desktop has no hands, so it keeps short legs.
-  const fc=mode==='desk'?pushOut(new V(head.x,head.y-LEG,head.z),0.01):new V();
+  // VR: a small torso under the head lets you rest (e.g. to shoot). It only holds you up from below,
+  // on the ground and on tops of rocks, logs and branches, and never catches on the sides of things.
+  // Desktop has no hands, so it keeps short legs.
+  let fc=new V();
+  if(mode==='desk')fc=pushOut(new V(head.x,head.y-LEG,head.z),0.01);
+  else{const c=pushOut(new V(head.x,head.y-TORSO+0.15,head.z),0.15);if(c.y>0&&Math.hypot(c.x,c.z)<c.y)fc.y=c.y;}
   grounded=fc.y>0||hc.y>0;rig.position.add(fc);
   if(fc.lengthSq()>0){const n=fc.clone().normalize(),d=vel.dot(n);if(d<0)vel.addScaledVector(n,-d);}
   if(mode==='desk'){
     const f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0),s=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);
     const sp=bst?9:6;vel.x=(-Math.sin(yaw)*f+Math.cos(yaw)*s)*sp;vel.z=(-Math.cos(yaw)*f-Math.sin(yaw)*s)*sp;
     if(keys.Space&&grounded)vel.y=6;
-  }else if(grounded&&!touching){const k=Math.pow(0.05,dt);vel.x*=k;vel.z*=k;}
+  }else if(grounded&&!touching){
+    // resting: stop quickly when slow, but keep most of the speed when you land from a fast throw
+    const k=Math.pow(Math.hypot(vel.x,vel.z)<1.5?0.05:0.6,dt);vel.x*=k;vel.z*=k;
+  }
   if(game==='forest'){
     const rr=Math.hypot(rig.position.x,rig.position.z);
     if(rr>ARENA){rig.position.x*=ARENA/rr;rig.position.z*=ARENA/rr;vel.x*=-0.3;vel.z*=-0.3;}
