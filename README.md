@@ -7,6 +7,7 @@ Du rör dig bara med armarna. Skogen är en lobby med portaler till spelen:
 Boosters (blåa klot med gula ringar) ger 8 sekunders fart.
 Slangbellor (5–10 stenar): håll ihop händerna, dra ena handen bakåt och sikta, tryck avtryckaren eller A/B/X/Y.
 Inne i ett spel syns bara portalen tillbaka till lobbyn.
+Bakom startplatsen i lobbyn står en kontrollstation: kaststyrka, maxfart, vilohöjd, pippfart, taggisfart och ljud (sparas i headsetet).
 Allt ligger i `index.html` (three.js laddas från CDN). Kostnad: 0 kr.
 
 ## Spela på Quest 2 – alternativ A: GitHub Pages (enklast, ingen kabel)

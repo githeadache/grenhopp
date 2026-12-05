@@ -50,6 +50,7 @@ button:disabled{opacity:.55;cursor:default}
     <li>Stå upp. Marken ligger i höjd med dina händer. Tryck ner kontrollerna och dra dem bakåt, så skjuter du dig framåt. Släpp i farten så flyger du iväg!</li>
     <li>Blåa klot med gula ringar är boosters. De gör dig mycket snabbare i 8 sekunder.</li>
     <li>Hitta en slangbella (5–10 stenar)! Håll ihop händerna, dra ena handen bakåt mot ansiktet och sikta, tryck på avtryckaren eller A/B/X/Y för att skjuta. På datorn: håll in vänster musknapp och släpp.</li>
+    <li>Bakom startplatsen står en kontrollstation. Tryck på knapparna med handen för att ändra kaststyrka, fart, vilohöjd, pippar, taggisar och ljud.</li>
     <li>Spela stående och ha minst 2 × 2 meter fritt runt dig.</li>
   </ol>
   <p id="rules">Du börjar i skogen, som är lobbyn. Gå in i en portal för att spela:<br>
@@ -72,7 +73,19 @@ import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 {
 const $=id=>document.getElementById(id);
 const V=THREE.Vector3;
-const ARENA=24, GRAV=9.8, MAXV=9.5, HR=0.07, NBOTS=5, LEG=0.9, TORSO=0.75; // TORSO: how far below the eyes the torso rests on the ground
+const ARENA=24, GRAV=9.8, HR=0.07, NBOTS=5, LEG=0.9;
+// settings that can be changed at the control station in the lobby (saved in the headset)
+const SET_DEF={fling:1.5,maxv:9.5,torso:0.75,pipp:1,tagg:1,vol:1};
+const SETTINGS=[
+  {k:'fling',label:'Kaststyrka',min:1,max:2.5,step:0.1,fmt:v=>v.toFixed(1).replace('.',',')},
+  {k:'maxv',label:'Maxfart',min:6,max:14,step:0.5,fmt:v=>v.toFixed(1).replace('.',',')+' m/s'},
+  {k:'torso',label:'Vilohöjd',min:0.5,max:1.1,step:0.05,fmt:v=>Math.round(v*100)+' cm'},
+  {k:'pipp',label:'Pippfart',min:0.5,max:1.5,step:0.1,fmt:v=>Math.round(v*100)+' %'},
+  {k:'tagg',label:'Taggisfart',min:0.5,max:1.5,step:0.1,fmt:v=>Math.round(v*100)+' %'},
+  {k:'vol',label:'Ljud',min:0,max:1,step:0.1,fmt:v=>Math.round(v*100)+' %'}
+];
+let S={...SET_DEF};
+try{const s=JSON.parse(localStorage.getItem('grenhopp-settings')||'{}');for(const d of SETTINGS)if(typeof s[d.k]==='number')S[d.k]=Math.max(d.min,Math.min(d.max,s[d.k]));}catch(e){}
 
 /* ---------- renderer & scene ---------- */
 const renderer=new THREE.WebGLRenderer({antialias:true});
@@ -392,9 +405,9 @@ function haptic(h,i,ms){try{h.src?.gamepad?.hapticActuators?.[0]?.pulse(i,ms)}ca
 let ac=null;
 function audioOn(){try{ac=ac||new AudioContext();ac.resume()}catch(e){}}
 function tone(f,f2,d,type,v,delay=0){
-  if(!ac)return;const t=ac.currentTime+delay,o=ac.createOscillator(),g=ac.createGain();
+  if(!ac||S.vol<=0)return;const t=ac.currentTime+delay,o=ac.createOscillator(),g=ac.createGain();
   o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(f2,t+d);
-  g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(0.001,t+d);
+  g.gain.setValueAtTime(v*S.vol,t);g.gain.exponentialRampToValueAtTime(0.001,t+d);
   o.connect(g).connect(ac.destination);o.start(t);o.stop(t+d+0.02);
 }
 
@@ -568,7 +581,7 @@ function chooseNext(ch){
 }
 let mlevel=0,score=0,lives=3,mState='ready',mUntil=0,frightUntil=0,mbest=0,pillTone=0;
 try{mbest=parseInt(localStorage.getItem('grenhopp-maze-best'))||0}catch(e){}
-const chaseSpeed=()=>Math.min(4.2,1.9+mlevel*0.3);
+const chaseSpeed=()=>Math.min(4.2,1.9+mlevel*0.3)*S.tagg;
 function moveChaser(ch,dt,t){
   if(ch.mode==='home'){
     ch.x=cx(HOME[0])+Math.cos(ch.k*1.57+t)*0.6;ch.z=cx(HOME[1])+Math.sin(ch.k*1.57+t)*0.6;
@@ -846,6 +859,72 @@ function portalHit(p){
   return true;
 }
 const pippExit=makePortal('Till lobbyn',0x80ed99,0x22577a,forestGroup,0,7.5,0);pippExit.g.visible=false;
+
+/* ---------- control station: a wooden lectern behind the start point, pressed with the hands ---------- */
+const PW=1.5,PH=1.0,PCW=1024,PCH=683;
+const pc=document.createElement('canvas');pc.width=PCW;pc.height=PCH;const px=pc.getContext('2d');
+const ptex=new THREE.CanvasTexture(pc);ptex.colorSpace=THREE.SRGBColorSpace;ptex.anisotropy=ANISO;
+const panel=new THREE.Group();
+const board=new THREE.Mesh(new THREE.PlaneGeometry(PW,PH),new THREE.MeshBasicMaterial({map:ptex}));panel.add(board);
+const back=new THREE.Mesh(new THREE.BoxGeometry(PW+0.1,PH+0.1,0.06),M(0x6b4426));back.position.z=-0.035;panel.add(back);
+panel.position.set(0,0.78,12.6);panel.rotation.set(-0.5,Math.PI,0,'YXZ');forestGroup.add(panel);
+for(const s of [-1,1]){const post=new THREE.Mesh(new THREE.CylinderGeometry(0.06,0.08,0.8,8),M(0x6b4426));post.position.set(s*0.6,0.4,12.75);forestGroup.add(post);}
+// layout on the canvas, in pixels
+const ROW0=120,ROWH=80,MINUS=[560,660],PLUS=[860,960],BTNH=60,RESET=[700,960,615,670];
+function hitButton(x,y){
+  for(let i=0;i<SETTINGS.length;i++){
+    const top=ROW0+i*ROWH+(ROWH-BTNH)/2;if(y<top||y>top+BTNH)continue;
+    if(x>=MINUS[0]&&x<=MINUS[1])return {i,dir:-1};
+    if(x>=PLUS[0]&&x<=PLUS[1])return {i,dir:1};
+  }
+  if(x>=RESET[0]&&x<=RESET[1]&&y>=RESET[2]&&y<=RESET[3])return {reset:true};
+  return null;
+}
+function btn(x0,x1,y0,y1,txt,on){px.fillStyle=on?'#ffd43b':'#eef8e4';px.beginPath();px.roundRect(x0,y0,x1-x0,y1-y0,14);px.fill();
+  px.fillStyle='#16402a';px.font='800 46px "Baloo 2",sans-serif';px.textAlign='center';px.textBaseline='middle';px.fillText(txt,(x0+x1)/2,(y0+y1)/2+3);}
+function drawPanel(hl){
+  px.fillStyle='#16402a';px.fillRect(0,0,PCW,PCH);
+  px.fillStyle='#ffd43b';px.font='800 60px "Baloo 2",sans-serif';px.textAlign='left';px.textBaseline='middle';px.fillText('Kontrollstation',40,58);
+  px.fillStyle='#b9d8b0';px.font='600 28px "Baloo 2",sans-serif';px.textAlign='right';px.fillText('tryck med handen',984,62);
+  SETTINGS.forEach((d,i)=>{
+    const cy=ROW0+i*ROWH+ROWH/2;
+    px.fillStyle='#eef8e4';px.font='700 44px "Baloo 2",sans-serif';px.textAlign='left';px.fillText(d.label,40,cy+3);
+    btn(MINUS[0],MINUS[1],cy-BTNH/2,cy+BTNH/2,'−',hl&&hl.i===i&&hl.dir<0);
+    btn(PLUS[0],PLUS[1],cy-BTNH/2,cy+BTNH/2,'+',hl&&hl.i===i&&hl.dir>0);
+    px.fillStyle=S[d.k]===SET_DEF[d.k]?'#eef8e4':'#ffd43b';px.font='700 42px "Baloo 2",sans-serif';px.textAlign='center';px.fillText(d.fmt(S[d.k]),760,cy+3);
+  });
+  btn(RESET[0],RESET[1],RESET[2],RESET[3],'Återställ',hl&&hl.reset);
+  ptex.needsUpdate=true;
+}
+drawPanel(null);document.fonts?.ready.then(()=>drawPanel(null));
+let panelHlUntil=0;
+function pressPanel(b){
+  if(b.reset)S={...SET_DEF};
+  else{const d=SETTINGS[b.i];S[d.k]=Math.max(d.min,Math.min(d.max,Math.round((S[d.k]+b.dir*d.step)*1000)/1000));}
+  try{localStorage.setItem('grenhopp-settings',JSON.stringify(S))}catch(e){}
+  drawPanel(b);panelHlUntil=clock.elapsedTime+0.18;tone(b.dir>0?880:b.dir<0?660:520,b.dir>0?990:b.dir<0?600:780,0.06,'square',0.08);
+}
+function updPanel(t){
+  if(panelHlUntil&&t>panelHlUntil){panelHlUntil=0;drawPanel(null);}
+  if(game!=='forest'||mode!=='vr')return;
+  for(const h of hands){
+    if(!h.src)continue;
+    const l=panel.worldToLocal(h.g.getWorldPosition(new V())),u=l.x/PW+0.5,v=l.y/PH+0.5;
+    const onBoard=l.z<0.05&&l.z>-0.1&&u>=0&&u<=1&&v>=0&&v<=1;
+    if(h.pLock){if(!onBoard)h.pLock=false;continue;} // one press per touch: take the hand away to press again
+    if(!onBoard)continue;
+    const b=hitButton(u*PCW,(1-v)*PCH);
+    if(b){pressPanel(b);h.pLock=true;haptic(h,0.5,40);}
+  }
+}
+const panelRay=new THREE.Raycaster();
+// desktop: click a button with the crosshair
+function panelClick(){
+  if(game!=='forest')return false;
+  panelRay.setFromCamera(new THREE.Vector2(0,0),camera);
+  const hit=panelRay.intersectObject(board)[0];if(!hit||hit.distance>4)return false;
+  const b=hitButton(hit.uv.x*PCW,(1-hit.uv.y)*PCH);if(b)pressPanel(b);return true;
+}
 function resetPortals(){for(const p of [...Object.values(lobbyPortals),exitPortal,pippExit]){p.armed=false;p.prevZ=undefined;}}
 function enterLobby(){setGame('forest');state='lobby';placeBots();resetPlayer();resetPortals();}
 
@@ -878,7 +957,7 @@ try{best=parseFloat(localStorage.getItem('grenhopp-best'))||null}catch(e){}
 const vel=new V(),hist=[],head=new V(),tmp=new V();
 let yaw=0,pitch=0,grounded=false;const keys={};
 const fmt=s=>s.toFixed(1).replace('.',',')+' s';
-const fleeSpeed=()=>Math.min(6,2.4+level*0.5);
+const fleeSpeed=()=>Math.min(6,2.4+level*0.5)*S.pipp;
 
 function resetPlayer(){
   const [sx,sz]=game==='maze'?[cx(START[0]),cx(START[1])]:[0,10];
@@ -904,7 +983,7 @@ function tagBot(b){
 
 /* ---------- physics ---------- */
 function physics(dt){
-  let touching=false,nTouch=0;const corr=new V(),slipC=new V(),bst=boosting(),maxv=bst?13:MAXV;
+  let touching=false,nTouch=0;const corr=new V(),slipC=new V(),bst=boosting(),maxv=bst?S.maxv+3.5:S.maxv;
   const addMax=c=>{for(const a of "xyz")if(Math.abs(c[a])>Math.abs(corr[a]))corr[a]=c[a];}; // the hand that moves most decides, a resting hand does not hold you back
   rig.updateMatrixWorld(true);
   if(mode==='vr'){
@@ -940,7 +1019,7 @@ function physics(dt){
     // every planted hand slides along with the body, so a resting hand never pulls you back next frame
     for(const h of hands)if(h.touch&&h.cur)h.anchor.copy(h.cur).add(corr);
     hist.push(corr.clone().divideScalar(dt));if(hist.length>4)hist.shift();
-    vel.set(0,0,0);for(const v of hist)vel.add(v);vel.divideScalar(hist.length).multiplyScalar(bst?2:1.5);
+    vel.set(0,0,0);for(const v of hist)vel.add(v);vel.divideScalar(hist.length).multiplyScalar(S.fling+(bst?0.5:0));
   }else{
     hist.length=0;vel.y-=GRAV*dt;
   }
@@ -956,7 +1035,7 @@ function physics(dt){
   // Desktop has no hands, so it keeps short legs.
   let fc=new V();
   if(mode==='desk')fc=pushOut(new V(head.x,head.y-LEG,head.z),0.01);
-  else{const c=pushOut(new V(head.x,head.y-TORSO+0.15,head.z),0.15);if(c.y>0&&Math.hypot(c.x,c.z)<c.y)fc.y=c.y;}
+  else{const c=pushOut(new V(head.x,head.y-S.torso+0.15,head.z),0.15);if(c.y>0&&Math.hypot(c.x,c.z)<c.y)fc.y=c.y;}
   grounded=fc.y>0||hc.y>0;rig.position.add(fc);
   if(fc.lengthSq()>0){const n=fc.clone().normalize(),d=vel.dot(n);if(d<0)vel.addScaledVector(n,-d);}
   if(mode==='desk'){
@@ -1024,7 +1103,7 @@ renderer.setAnimationLoop(()=>{
     updMaze(dt,t);
     if(game==='maze'&&portalHit(exitPortal))enterLobby();
   }
-  updBoosts(dt,t);updSlingPicks(dt,t);updSling(dt,t);updStones(dt,t);
+  updBoosts(dt,t);updSlingPicks(dt,t);updSling(dt,t);updStones(dt,t);updPanel(t);
   for(let i=parts.length-1;i>=0;i--){const p=parts[i];p.life-=dt;p.v.y-=9.8*dt;p.m.position.addScaledVector(p.v,dt);p.m.rotation.x+=dt*6;
     if(p.life<=0){scene.remove(p.m);parts.splice(i,1);}}
   sign.rotation.y=Math.atan2(head.x-sign.position.x,head.z-sign.position.z);
@@ -1054,6 +1133,7 @@ if(location.hash==='#test')window.__grenhopp={
   move(x,z){rig.position.x=x;rig.position.z=z;vel.set(0,0,0);},
   info:()=>({game,state,mState,left,score,lives,level,boost:boosting(),ammo,stones:stones.length,portals:[lobbyPortals.pipp.g.visible,lobbyPortals.maze.g.visible,pippExit.g.visible]}),
   give(n){ammo+=n;},
+  panel(b){pressPanel(b);},settings:()=>({...S}),look(y,p=0){yaw=y;pitch=p;},
   shoot(){camera.getWorldPosition(tmp);const d=new V(0,0,-1).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()));fire(tmp.clone().addScaledVector(d,0.4),d.multiplyScalar(18));},
   aim(on){aiming=on;}
 };
@@ -1082,7 +1162,11 @@ $('back').addEventListener('click',showMenu);
 renderer.domElement.addEventListener('click',()=>{if(mode==='desk'){try{const r=renderer.domElement.requestPointerLock();r?.catch?.(()=>{})}catch(e){}}});
 document.addEventListener('pointerlockchange',()=>{$('hint').hidden=mode!=='desk'||!!document.pointerLockElement;});
 // desktop slingshot: hold the left mouse button to aim, let go to shoot
-renderer.domElement.addEventListener('mousedown',e=>{if(e.button===0&&mode==='desk'&&document.pointerLockElement===renderer.domElement&&ammo>0&&playingNow())aiming=true;});
+renderer.domElement.addEventListener('mousedown',e=>{
+  if(e.button!==0||mode!=='desk'||document.pointerLockElement!==renderer.domElement)return;
+  if(panelClick())return; // control station buttons first
+  if(ammo>0&&playingNow())aiming=true;
+});
 addEventListener('mouseup',e=>{if(e.button===0&&aiming){aiming=false;if(deskShot&&ammo>0)fire(deskShot.o,deskShot.v);deskShot=null;}});
 addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement){yaw-=e.movementX*0.0025;pitch=Math.max(-1.4,Math.min(1.4,pitch-e.movementY*0.0025));}});
 addEventListener('keydown',e=>{keys[e.code]=true;if(mode==='desk'&&e.code==='Space')e.preventDefault();});
